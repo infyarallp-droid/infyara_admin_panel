@@ -1,4 +1,4 @@
-# Admin panel guide — website, logins, WhatsApp and online payments
+# Admin panel guide — website, logins, Zoom classes, WhatsApp and online payments
 
 For studio staff. The original modules (Students, Courses, Invoices, Renewals, Leads, Inventory,
 Employees, Consent) work as before; this guide covers what is new.
@@ -9,7 +9,9 @@ Employees, Consent) work as before; this guide covers what is new.
 |---|:-:|:-:|:-:|:-:|:-:|:-:|
 | Website Logins — view | ✓ | ✓ | ✓ | ✓ | | |
 | Website Logins — link, suspend, reset password | ✓ | ✓ | ✓ | | | |
-| Website content, Team, Testimonials, FAQs, Announcements, Gallery, Programmes | ✓ | ✓ | ✓ | | | |
+| Website content, Team, Testimonials, FAQs, Announcements, Gallery, Blog, Programmes | ✓ | ✓ | ✓ | | | |
+| Zoom Classes — view, see which students get a link | ✓ | ✓ | ✓ | ✓ | | ✓ |
+| Zoom Classes — add, edit, switch off, delete | ✓ | ✓ | ✓ | | | |
 | Switch "Sell online" on a plan | ✓ | ✓ | | | | |
 | WhatsApp module | ✓ | ✓ | ✓ | | | |
 | Online Payments — view | ✓ | ✓ | ✓ | | ✓ | |
@@ -49,7 +51,11 @@ contact details & footer, and the three policy pages).
 
 1. Pick a section on the left. The form starts from what the website shows today.
 2. Edit → **Save draft** (not live) → **Preview** opens the real website showing your draft (yellow "Preview" bar; *Exit preview* to leave).
-3. **Publish** → live within seconds.
+3. **Publish** → live within seconds. The message after publishing says whether the website really updated:
+   - *"Published — website updated"*: refresh the website once and the change is there.
+   - *"…the website shows it within 5 minutes"* or *"…the website could not be refreshed"*: the change is saved and will appear on its own within 5 minutes. Ask an admin to run **Audit Log & Jobs → Test website connection**, which explains what to fix.
+
+   This applies to every website page in the admin panel (Team, Blog, FAQs, Gallery and so on), not just Page Content.
 4. **Discard draft** goes back to the live version.
 
 Lists (cards, steps, values, opening hours) have **+ Add**, **↑ ↓** to reorder and **Remove**. Empty
@@ -94,6 +100,20 @@ Written and video feedback from students.
 - **Media library** tab: every uploaded file with size and date. *Copy link*, or *Delete* (files still used on the website cannot be deleted).
 - Limits: images 8 MB (JPG, PNG, WebP, GIF, AVIF), videos 50 MB (MP4, WebM, MOV). Files are checked by their content, not their name. SVG is not accepted (it can contain scripts).
 
+## Website → Blog
+
+Articles for the website's **Blog** page, newest first. "Blog" appears in the website menu once an
+article is published.
+**+ Write an article** → title, summary (shown on the blog page and in search results), the article,
+optional cover image (a landscape photo at least 1200 px wide, plus a description for visually
+impaired visitors), author and tags → *Visibility*: Draft (hidden) / Published / Archived.
+- **Formatting**: leave a blank line between paragraphs. Use the toolbar for a section heading or a bulleted/numbered list (or type `## ` or `- ` at the start of a line).
+- **Article date**: leave it empty to use the day it is first published. A future date **schedules** the article — it shows as *Scheduled* here and appears on the website on that date. A past date (e.g. for an older post you are moving over) places it by that date, below newer articles. Unpublishing and republishing keeps the date, so the article does not jump to the top.
+- **Feature this article** keeps it at the top of the blog.
+- **Web address & search engines** (optional): the address is made from the title (e.g. `/blog/5-gentle-stretches`) and stays the same if you rename the article, so shared links keep working. *Search title* and *Search description* change what Google shows.
+- **Preview blog page** / **Preview** show drafts and scheduled articles as the website will show them.
+- Under each article the website suggests up to three others, preferring ones with the same tags.
+
 ## Website → AI chatbot
 
 *Website → Page Content → AI chatbot* controls the "Ask us" chat on the website: switch it on/off, its name,
@@ -101,6 +121,24 @@ greeting, suggested questions, extra facts (timings, fees, offers…) and extra 
 programmes, plans, FAQs, team and contact details. When a visitor agrees to share their name and mobile number it
 creates a lead in **Leads** (form: *website-chatbot*, with the visitor's messages for context).
 First-time setup (Anthropic API key on Render): *docs/SETUP_CHATBOT.md*.
+
+## Zoom Classes
+
+Online class links for each course. Nothing here is public: a student sees the links only on their
+website account (*My account → My Zoom classes*), with a **Join on Zoom** button.
+**+ Add Zoom class** → course, batch (one class timing, or everyone in the course), class name, the
+Zoom invite link, meeting ID and passcode (optional), and the schedule:
+- **Repeats every week**: the days and start time (India time).
+- **One-off session** (workshop, special class): a date and start time. It disappears from students' accounts once it is over.
+- Length in minutes and an optional note for students (e.g. "Join 5 minutes early, keep a mat and a block ready").
+
+**Who sees a class**: students whose enrolment in that course (and batch, if one is set) is active, due
+for renewal or starting soon, **and** whose website login is linked to their student record (*Website
+Logins*). Enrolments waiting for payment, ended or cancelled do not see it. Click **N students** on a
+class to see exactly who gets the link, and who is enrolled but has no linked website login yet.
+
+Switch **Show to enrolled students** off to pause a class without losing it; delete it to remove the
+link for good.
 
 ## WhatsApp
 
@@ -128,4 +166,5 @@ Successful online payments appear on the invoice like any other payment (mode UP
 ## Audit Log & Jobs
 
 - **Background jobs**: last run time of the job runner (scheduled WhatsApp, automatic reminders, daily renewal check, payment recovery) and **Run now**. If it has not run for 30 minutes, the scheduler needs attention (see DEPLOYMENT.md).
+- **Website connection** → **Test website connection**: asks the website to refresh right now and says what happened — *Connected*, or exactly what is wrong and which setting to fix (a setting not filled in on Render, an address that isn't the website — e.g. a domain still showing a parking page — or a secret that doesn't match the website's). Run it after any change to the website address or the Render/Vercel settings.
 - **Audit log**: filter by action (e.g. `REFUND`, `CONTENT`, `ACCOUNT`, `WA_`).

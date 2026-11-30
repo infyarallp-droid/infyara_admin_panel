@@ -177,7 +177,7 @@ function CourseForm({ course, onClose }: { course: Course; onClose: () => void }
             <Input value={form.publicForWhom} maxLength={300} onChange={(e) => setForm({ ...form, publicForWhom: e.target.value })} />
           </Field>
         </div>
-        <Field label="Web address" hint={`mokshawellness.in/classes#${form.slug || '…'}`}>
+        <Field label="Web address" hint={`themokshawellness.com/classes#${form.slug || '…'}`}>
           <Input value={form.slug} onChange={(e) => setForm({ ...form, slug: e.target.value.toLowerCase() })} />
         </Field>
         <Field label="Order on the page" hint="Smaller numbers appear first">

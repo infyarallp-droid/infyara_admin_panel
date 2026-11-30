@@ -24,8 +24,8 @@ sign-in works without it.
 1. **console.cloud.google.com** → project picker → **New project** → name *Moksha Wellness Website*.
 2. **APIs & Services → OAuth consent screen** (newer consoles: **Google Auth Platform → Branding**):
    - App name: *Moksha Wellness*; user support email: the studio email; logo: `public/logo-mark.png` (optional, requires brand verification).
-   - App domain / homepage: `https://www.mokshawellness.in`; privacy policy: `https://www.mokshawellness.in/privacy`; terms: `https://www.mokshawellness.in/terms` (publish those pages first).
-   - Authorised domains: `mokshawellness.in`.
+   - App domain / homepage: `https://www.themokshawellness.com`; privacy policy: `https://www.themokshawellness.com/privacy`; terms: `https://www.themokshawellness.com/terms` (publish those pages first).
+   - Authorised domains: `themokshawellness.com`.
    - Developer contact email.
 3. **Audience**: *External*.
 4. **Data access / Scopes**: `openid`, `.../auth/userinfo.email`, `.../auth/userinfo.profile` — basic scopes, no Google security review needed.
@@ -36,10 +36,10 @@ sign-in works without it.
 1. **APIs & Services → Credentials** (or **Google Auth Platform → Clients**) → **Create credentials → OAuth client ID**.
 2. Application type: **Web application**; name: *Moksha website*.
 3. **Authorised JavaScript origins**:
-   - `https://www.mokshawellness.in`
+   - `https://www.themokshawellness.com`
    - `http://localhost:3000` (local development)
 4. **Authorised redirect URIs** (must match exactly):
-   - `https://www.mokshawellness.in/api/auth/google/callback`
+   - `https://www.themokshawellness.com/api/auth/google/callback`
    - `http://localhost:3000/api/auth/google/callback`
    - Add your Vercel preview domain too if you test there, e.g. `https://moksha-website.vercel.app/api/auth/google/callback`.
 5. **Create** → copy the **Client ID** and **Client secret**.
@@ -50,7 +50,7 @@ sign-in works without it.
 |---|---|---|
 | Website (Vercel → Settings → Environment Variables) | `GOOGLE_CLIENT_ID` | Client ID |
 | Website | `GOOGLE_CLIENT_SECRET` | Client secret (server-only — no `NEXT_PUBLIC_` prefix) |
-| Website | `NEXT_PUBLIC_SITE_URL` | `https://www.mokshawellness.in` (used to build the redirect URI) |
+| Website | `NEXT_PUBLIC_SITE_URL` | `https://www.themokshawellness.com` (used to build the redirect URI) |
 | Admin API (Render) | `GOOGLE_CLIENT_ID` | the **same** Client ID (the API checks tokens were issued for it) |
 
 Redeploy both.

@@ -119,7 +119,7 @@ Dashboard → **Activate account** (or *Account & Settings → Business details*
 
 Plus in all cases:
 - **Bank account** for settlements: account number + IFSC; a cancelled cheque or bank statement.
-- **Website**: `https://www.mokshawellness.in` with the items in section 7.
+- **Website**: `https://www.themokshawellness.com` with the items in section 7.
 - **Business category**: *Education / Coaching* or *Health & Fitness* (choose what matches the studio's registration).
 - **Expected monthly volume** and average ticket size.
 
