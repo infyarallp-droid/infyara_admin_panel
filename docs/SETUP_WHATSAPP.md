@@ -16,7 +16,7 @@ are done by Meta and cannot be hurried.
 ## 1. 🧑 Meta Business account and business verification
 
 1. Go to **business.facebook.com** → **Create account**. Use the studio's legal name exactly as on its documents (e.g. *Moksha Wellness*), and an email you will keep.
-2. **Settings** (gear icon) → **Business info** → fill in legal name, address, phone, website (`https://www.mokshawellness.in`). The website must be live and show the same business name and contact details.
+2. **Settings** (gear icon) → **Business info** → fill in legal name, address, phone, website (`https://www.themokshawellness.com`). The website must be live and show the same business name and contact details.
 3. **Security centre** (or **Business info → Business verification**) → **Start verification**.
 4. Choose the country **India** and upload **one** document showing the legal name and address, for example:
    - GST registration certificate, **or**
@@ -34,7 +34,7 @@ are done by Meta and cannot be hurried.
 2. Use case: **Other** → app type **Business** → name *Moksha Wellness WhatsApp* → choose your business portfolio from step 1.
 3. On the app dashboard, find **WhatsApp** → **Set up**. Meta creates a **WhatsApp Business Account (WABA)** and a free **test phone number**.
 4. **App settings → Basic**:
-   - Add the **Privacy policy URL**: `https://www.mokshawellness.in/privacy` (publish that page first in admin → *Page Content → Privacy policy*).
+   - Add the **Privacy policy URL**: `https://www.themokshawellness.com/privacy` (publish that page first in admin → *Page Content → Privacy policy*).
    - Copy the **App secret** (click *Show*) → this is `WHATSAPP_APP_SECRET`.
 
 ## 3. 🧑 Add the studio's phone number

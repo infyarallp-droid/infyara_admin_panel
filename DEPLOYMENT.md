@@ -42,31 +42,33 @@ Render generates `JWT_SECRET`, `JWT_REFRESH_SECRET`, `PUBLIC_LEADS_API_KEY`,
 `GOOGLE_FORM_SHARED_SECRET` for you (see blueprint). Keep the last two — you'll need them
 for the website form and Google Form.
 
-## 5. Render — API + Cron (free)
+## 5. Render — API (free)
 1. render.com → **New → Blueprint** → connect the repo. It reads `deploy/render.yaml`
-   and creates **moksha-api** (web) + **moksha-reminders** (daily cron).
-2. Fill the `sync:false` env vars on **both** services: `DATABASE_URL`, `REDIS_URL`,
-   `ENCRYPTION_KEY`, `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`. On the web service also set
-   `API_PUBLIC_URL` (your Render URL, e.g. `https://moksha-api.onrender.com`) and
-   `WEB_ORIGIN` (your Vercel URL — fill after step 6, then redeploy).
-3. Deploy. The `preDeployCommand` runs `prisma migrate deploy` (creates all tables).
+   and creates the **moksha-api** web service. (Scheduled jobs are triggered separately —
+   see *Job runner* below.)
+2. Fill the `sync:false` env vars: `DATABASE_URL`, `REDIS_URL`, `ENCRYPTION_KEY`,
+   `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`, `API_PUBLIC_URL` (your Render URL, e.g.
+   `https://moksha-api-b5pt.onrender.com`) and `WEB_ORIGIN` (your Vercel URL — fill after step 6,
+   then redeploy).
+3. Deploy. The build command runs `prisma migrate deploy` (creates all tables), then
+   `catalog:sync` and `cms:seed`, then builds the API.
 4. **Seed the first admin** — Render web service → Shell:
    ```bash
    pnpm --filter @moksha/api seed
    ```
    Login later with `admin@mokshawellness.in` / `ChangeMe@123` → change it immediately.
-5. Health check: open `https://moksha-api.onrender.com/health` → `{"ok":true,...}`.
+5. Health check: open `https://moksha-api-b5pt.onrender.com/health` → `{"ok":true,...}`.
 
 ## 6. Vercel — frontend (free)
 1. vercel.com → New Project → import the repo.
 2. **Root Directory** → `apps/web`. Framework auto-detects Vite (`apps/web/vercel.json`
    adds the SPA rewrite).
-3. Env var: `VITE_API_URL` = your Render API URL (`https://moksha-api.onrender.com`).
+3. Env var: `VITE_API_URL` = your Render API URL (Moksha's is `https://moksha-api-b5pt.onrender.com`).
 4. Deploy → you get `https://<project>.vercel.app`.
 5. Go back to Render → set the web service's `WEB_ORIGIN` to this Vercel URL → redeploy
    (CORS). Open the Vercel URL and log in. ✅
 
-_(Optional domain: add `admin.mokshawellness.in` in Vercel and `api.mokshawellness.in` in
+_(Optional domain: add `admin.themokshawellness.com` in Vercel and `api.themokshawellness.com` in
 Render, then update `VITE_API_URL` + `WEB_ORIGIN` to match. SSL is automatic on both.)_
 
 ## 7. WhatsApp — Meta Cloud API
@@ -76,15 +78,15 @@ Render, then update `VITE_API_URL` + `WEB_ORIGIN` to match. SSL is automatic on 
    (`WHATSAPP_PHONE_NUMBER_ID`) and generate a **permanent access token** via a System User
    (`WHATSAPP_ACCESS_TOKEN`). App Settings → copy **App Secret** (`WHATSAPP_APP_SECRET`).
 3. WhatsApp → Configuration → **Webhook**:
-   - Callback URL: `https://moksha-api.onrender.com/webhooks/whatsapp`
+   - Callback URL: `https://moksha-api-b5pt.onrender.com/webhooks/whatsapp`
    - Verify token: any string — set the SAME value as `WHATSAPP_VERIFY_TOKEN` on Render.
    - Subscribe to the **messages** field.
 4. Create + submit a **message template** named `renewal_reminder` (category: Utility) with a
    body using 3 variables, e.g.
    `Hi {{1}}, your Moksha course {{2}} ends on {{3}}. Reply to renew.`
    Set `WHATSAPP_RENEWAL_TEMPLATE` to the approved template name.
-5. Put all four WhatsApp values into Render (web + cron) → redeploy. Inbound messages now
-   create leads; the daily cron sends renewal reminders.
+5. Put all four WhatsApp values into the Render service → redeploy. Inbound messages now
+   create leads; the job runner sends renewal reminders (see *Job runner* below).
 
 ## 8. Google Form
 1. Open the form's linked Sheet → Extensions → Apps Script → paste `deploy/google-apps-script.gs`.
@@ -92,7 +94,7 @@ Render, then update `VITE_API_URL` + `WEB_ORIGIN` to match. SSL is automatic on 
 3. Add an **On form submit** trigger for `onFormSubmit`. Submit a test → a lead appears in the panel.
 
 ## 9. Website & LinkedIn
-- **Website form:** POST to `https://moksha-api.onrender.com/api/public/leads` with header
+- **Website form:** POST to `https://moksha-api-b5pt.onrender.com/api/public/leads` with header
   `x-api-key: <PUBLIC_LEADS_API_KEY>` and JSON `{ name, phone, message, source: "WEBSITE" }`.
 - **LinkedIn Lead Gen:** connect LinkedIn → **Zapier/Make** → POST to the same endpoint with
   `source: "LINKEDIN"`. (Native LinkedIn API needs Marketing Developer Platform approval; the
@@ -106,7 +108,7 @@ Render, then update `VITE_API_URL` + `WEB_ORIGIN` to match. SSL is automatic on 
 - [ ] Create a course + plan + timing; enroll a test student → invoice + receipt PDFs open.
 - [ ] Add products/variants; run a test sale.
 - [ ] Website `curl`, Google Form submit, WhatsApp message → each appears in Leads with its source.
-- [ ] Trigger `POST /api/automations/run-reminders` (or wait for the cron) → renewal WhatsApp + bell.
+- [ ] Trigger `POST /api/automations/run-reminders` (or wait for the job runner) → renewal WhatsApp + bell.
 - [ ] Turn on Render always-on (or a free uptime pinger) if cold starts bother you.
 - [ ] Set up nightly backups (Neon PITR / a scheduled `pg_dump`).
 
@@ -162,7 +164,7 @@ payment orders, gateway payments, refunds, job markers) and new **nullable/defau
 | Variable | Value |
 |---|---|
 | `WEBSITE_SERVICE_KEY` | secret #1 (same value on the website) |
-| `WEBSITE_URL` | `https://www.mokshawellness.in` |
+| `WEBSITE_URL` | `https://www.themokshawellness.com` |
 | `WEBSITE_REVALIDATE_SECRET` | secret #2 (same value as `REVALIDATE_SECRET` on the website) |
 | `SUPABASE_PUBLIC_BUCKET` | `moksha-public` |
 | `CRON_SECRET` | secret #3 |
@@ -182,12 +184,17 @@ In production the API **refuses to start** with sample secrets, the all-zero `EN
 ### Website (Vercel → website project → Settings → Environment Variables)
 | Variable | Value |
 |---|---|
-| `NEXT_PUBLIC_SITE_URL` | `https://www.mokshawellness.in` |
-| `ADMIN_API_URL` | the API URL, e.g. `https://api.mokshawellness.in` |
+| `NEXT_PUBLIC_SITE_URL` | `https://www.themokshawellness.com` (required: without it the sitemap, Google's page addresses and link previews say `http://localhost:3000`) |
+| `ADMIN_API_URL` | the API URL: `https://moksha-api-b5pt.onrender.com` |
 | `PUBLIC_LEADS_API_KEY` | unchanged |
 | `WEBSITE_SERVICE_KEY` | secret #1 |
-| `REVALIDATE_SECRET` | secret #2 |
+| `REVALIDATE_SECRET` | secret #2. The name has **no** `WEBSITE_` prefix (only the API's copy has one). A website with `WEBSITE_REVALIDATE_SECRET` instead ignores it and rejects every instant refresh, so published changes take up to 5 minutes. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | optional, docs/SETUP_GOOGLE_AUTH.md |
+
+Changes to these settings take effect only after a redeploy: Vercel → *Deployments* → **⋯** on the
+current production deployment → **Redeploy** (untick *Use existing Build Cache* after changing
+`NEXT_PUBLIC_SITE_URL`, which is built into the pages). Add the domain without `www` too
+(*Settings → Domains*), set to **308 Permanent Redirect** to `www.themokshawellness.com`.
 
 ### Job runner (scheduled WhatsApp, automatic reminders, daily renewal check, payment recovery)
 The API exposes `POST /internal/jobs/tick` (header `x-cron-secret: <CRON_SECRET>`). It is safe to
@@ -210,7 +217,8 @@ cron is no longer needed (the tick runs it once per day); running both is harmle
 
 ### Verify in production
 - [ ] Website pages load; the new logo shows in header, footer and the browser tab.
-- [ ] Admin → *Page Content* → change a word in *Home — hero* → **Publish** → refresh the website: the change is there within seconds. Change it back.
+- [ ] Admin → *Audit Log & Jobs* → **Test website connection** shows *Connected*. If not, it names the setting to fix (`WEBSITE_URL` must be the address the live website opens on; `WEBSITE_REVALIDATE_SECRET` must equal the website's `REVALIDATE_SECRET`).
+- [ ] Admin → *Page Content* → change a word in *Home — hero* → **Publish** → the message says *website updated* → refresh the website: the change is there. Change it back.
 - [ ] Create an account on the website → it appears in admin → *Website Logins* → link it to a test student.
 - [ ] Admin → *Team* → add a member with a photo → visible on `/team` (photo loads from Supabase).
 - [ ] Publish the three policy pages (after review) → footer links appear.
@@ -239,10 +247,10 @@ pnpm install && pnpm dev       # website :3000
 Use `STORAGE_PROVIDER=local` locally (files go to `apps/api/uploads/`, git-ignored). Restart the
 API after changing `.env` (tsx watch does not reload environment files).
 
-Tests: `pnpm --filter @moksha/api test` (103 API tests, uses a separate `<db>_test` database and a
-separate Redis database; WhatsApp, Google and Razorpay are local mocks). Browser journeys live in the
+Tests: `pnpm --filter @moksha/api test` (the full API suite; uses a separate `<db>_test` database and
+a separate Redis database; WhatsApp, Google, Razorpay and Claude are local mocks). Browser journeys live in the
 website repo: see its `docs/TESTING.md`.
 
 ## Rollback / updates
-`git push` redeploys Vercel + Render automatically. New migrations apply via the Render
-`preDeployCommand`. To roll back, redeploy a previous commit from the Render/Vercel dashboards.
+`git push` redeploys Vercel + Render automatically. New migrations apply during the Render
+build (`prisma migrate deploy`). To roll back, redeploy a previous commit from the Render/Vercel dashboards.

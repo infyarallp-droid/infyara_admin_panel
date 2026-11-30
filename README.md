@@ -6,7 +6,8 @@ consent forms, courses & teacher training, enrollments with class timings, renew
 employees, an omni-channel lead inbox (WhatsApp / Website / Google Form / LinkedIn),
 in-app notifications, and an analytics dashboard.
 
-> Full design & build plan: `C:\Users\msris\.claude\plans\im-the-team-lead-ethereal-oasis.md`
+> Deploying: [DEPLOYMENT.md](DEPLOYMENT.md) · Staff guide: [docs/ADMIN_GUIDE.md](docs/ADMIN_GUIDE.md) ·
+> Platform plan (website, accounts, payments): `docs/IMPLEMENTATION_PLAN.md` in the website repo.
 
 ## Stack
 
@@ -14,7 +15,7 @@ in-app notifications, and an analytics dashboard.
 - **Backend:** Node + Express + Prisma (`apps/api`)
 - **Database:** PostgreSQL (Neon in prod) · **Cache/queues:** Redis (Upstash in prod)
 - **Shared:** Zod schemas + types (`packages/shared`)
-- **Hosting (free tier):** Vercel/Cloudflare Pages (web) · Render (API + cron) · Neon · Upstash · Supabase/R2 (files)
+- **Hosting (free tier):** Vercel/Cloudflare Pages (web) · Render (API) · Neon · Upstash · Supabase/R2 (files) · cron-job.org (job runner — see DEPLOYMENT.md)
 
 ## Monorepo layout
 
@@ -69,10 +70,10 @@ pnpm dev
 
 ## Deployment (free tier)
 
-See plan §3. In short: connect this GitHub repo to **Render** (root `apps/api`) and
-**Vercel** (root `apps/web`); create **Neon** (Postgres), **Upstash** (Redis), and a
-**Supabase/R2** bucket; set env vars per `.env.example`; run `prisma migrate deploy`.
-Every `git push` redeploys.
+See [DEPLOYMENT.md](DEPLOYMENT.md). In short: connect this GitHub repo to **Render** as a
+Blueprint (`deploy/render.yaml`) and to **Vercel** (root `apps/web`); create **Neon** (Postgres),
+**Upstash** (Redis), and **Supabase** buckets; set env vars per `.env.example`. Render's build
+applies new migrations (`prisma migrate deploy`). Every `git push` redeploys.
 
 ## Integrations setup (M6)
 
@@ -115,6 +116,8 @@ The admin API is also the backend of the public website (`mokshawellness_website
 | WhatsApp: opt-in ledger, templates, send/schedule, reminder rules, history | **WhatsApp** | `/api/whatsapp`, `/webhooks/whatsapp` | [docs/SETUP_WHATSAPP.md](docs/SETUP_WHATSAPP.md) |
 | Razorpay: invoice payments, online plan purchase, refunds | **Online Payments** | `/api/account/payments/*`, `/api/payments`, `/webhooks/razorpay` | [docs/SETUP_RAZORPAY.md](docs/SETUP_RAZORPAY.md) |
 | Website AI chatbot (Claude): answers from the website content, saves leads | **Website → Page Content → AI chatbot** | `/api/public/chat` | [docs/SETUP_CHATBOT.md](docs/SETUP_CHATBOT.md) |
+| Zoom classes: online class links per course or batch, shown only on the student's website account | **Zoom Classes** | `/api/zoom-classes`, `/api/account/dashboard` | [docs/ADMIN_GUIDE.md](docs/ADMIN_GUIDE.md#zoom-classes) |
+| Blog: articles with drafts, scheduled dates, tags and search-engine fields | **Website → Blog** | `/api/cms/blog`, public `/api/public/blog` | [docs/ADMIN_GUIDE.md](docs/ADMIN_GUIDE.md#website--blog) |
 | Job runner (scheduled messages, reminders, payment recovery) | **Audit Log & Jobs** | `POST /internal/jobs/tick` | [DEPLOYMENT.md](DEPLOYMENT.md) |
 
 Key design rules:
