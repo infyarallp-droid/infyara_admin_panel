@@ -27,6 +27,14 @@ const uuid = (v: string) => {
 };
 const log = (req: Request, action: string, entity: string, entityId?: string | null, meta?: Prisma.InputJsonValue) =>
   audit(prisma, { userId: req.user!.sub, action, entity, entityId: entityId ?? null, meta });
+/**
+ * Refresh the website and return what happened, so the admin panel can say whether the change
+ * is live. `?wait=0` skips the wait (one of several uploads in a row; the panel checks once at the end).
+ */
+const refreshWebsite = async (req: Request, reason: string) => {
+  const refresh = revalidateWebsite(reason);
+  return req.query.wait === '0' ? undefined : await refresh;
+};
 
 // ───────────────────────── Page sections (content blocks) ─────────────────────────
 
@@ -91,8 +99,8 @@ cmsRouter.put(
       },
     });
     await log(req, publish ? 'CONTENT_PUBLISHED' : 'CONTENT_DRAFT_SAVED', 'content_block', null, { key: def.key });
-    if (publish) revalidateWebsite(`content:${def.key}`);
-    res.json({ ok: true, draft: row.draft, published: row.published, publishedAt: row.publishedAt });
+    const website = publish ? await refreshWebsite(req, `content:${def.key}`) : undefined;
+    res.json({ ok: true, draft: row.draft, published: row.published, publishedAt: row.publishedAt, website });
   }),
 );
 
@@ -107,8 +115,7 @@ cmsRouter.post(
       data: { published: row.draft as Prisma.InputJsonValue, publishedAt: new Date(), publishedById: req.user!.sub },
     });
     await log(req, 'CONTENT_PUBLISHED', 'content_block', null, { key: def.key });
-    revalidateWebsite(`content:${def.key}`);
-    res.json({ ok: true, publishedAt: updated.publishedAt });
+    res.json({ ok: true, publishedAt: updated.publishedAt, website: await refreshWebsite(req, `content:${def.key}`) });
   }),
 );
 
@@ -372,8 +379,7 @@ for (const c of collections) {
       const extra = c.name === 'testimonials' && (data.consentRecordedAt as Date | null) ? { consentRecordedById: req.user!.sub } : {};
       const item = await c.delegate().create({ data: { ...data, ...extra, displayOrder: (max._max.displayOrder ?? 0) + 1 } });
       await log(req, 'CMS_CREATED', c.entity, item.id);
-      revalidateWebsite(`${c.name}:create`);
-      res.status(201).json({ ok: true, item });
+      res.status(201).json({ ok: true, item, website: await refreshWebsite(req, `${c.name}:create`) });
     }),
   );
 
@@ -387,8 +393,7 @@ for (const c of collections) {
       const extra = c.name === 'testimonials' && 'consentRecordedAt' in data ? { consentRecordedById: data.consentRecordedAt ? req.user!.sub : null } : {};
       const item = await c.delegate().update({ where: { id }, data: { ...data, ...extra } });
       await log(req, existing.status !== data.status ? `CMS_STATUS_${String(data.status)}` : 'CMS_UPDATED', c.entity, id);
-      revalidateWebsite(`${c.name}:update`);
-      res.json({ ok: true, item });
+      res.json({ ok: true, item, website: await refreshWebsite(req, `${c.name}:update`) });
     }),
   );
 
@@ -405,8 +410,7 @@ for (const c of collections) {
       }
       const item = await c.delegate().update({ where: { id }, data: { status: next, ...c.onStatus?.(existing, next) } });
       await log(req, `CMS_STATUS_${next}`, c.entity, id);
-      revalidateWebsite(`${c.name}:status`);
-      res.json({ ok: true, item });
+      res.json({ ok: true, item, website: await refreshWebsite(req, `${c.name}:status`) });
     }),
   );
 
@@ -416,8 +420,7 @@ for (const c of collections) {
       const id = uuid(req.params.id);
       await c.delegate().delete({ where: { id } });
       await log(req, 'CMS_DELETED', c.entity, id);
-      revalidateWebsite(`${c.name}:delete`);
-      res.json({ ok: true });
+      res.json({ ok: true, website: await refreshWebsite(req, `${c.name}:delete`) });
     }),
   );
 
@@ -427,7 +430,8 @@ for (const c of collections) {
     asyncHandler(async (req, res) => {
       const { ids } = z.object({ ids: z.array(z.string().uuid()).min(1).max(500) }).parse(req.body);
       await prisma.$transaction(ids.map((id, i) => (c.delegate().update({ where: { id }, data: { displayOrder: i + 1 } }) as unknown as Prisma.PrismaPromise<unknown>)));
-      revalidateWebsite(`${c.name}:reorder`);
+      // Not awaited: ↑ ↓ clicks stay instant; a burst of them shares one refresh.
+      void revalidateWebsite(`${c.name}:reorder`);
       res.json({ ok: true });
     }),
   );
@@ -554,8 +558,7 @@ cmsRouter.put(
       data: { ...input, publicSummary: input.publicSummary || null, publicForWhom: input.publicForWhom || null },
     });
     await log(req, 'PROGRAMME_UPDATED', 'course', id, { isPublished: input.isPublished });
-    revalidateWebsite('programmes');
-    res.json({ ok: true, course });
+    res.json({ ok: true, course, website: await refreshWebsite(req, 'programmes') });
   }),
 );
 
@@ -570,8 +573,7 @@ cmsRouter.put(
     if (isOnlinePurchasable && plan.pricePaise <= 0n) throw new HttpError(400, 'Set a fee for this plan before selling it online');
     const updated = await prisma.coursePlan.update({ where: { id }, data: { isOnlinePurchasable } });
     await log(req, isOnlinePurchasable ? 'PLAN_ONLINE_ON' : 'PLAN_ONLINE_OFF', 'course_plan', id);
-    revalidateWebsite('plans');
-    res.json({ ok: true, plan: updated });
+    res.json({ ok: true, plan: updated, website: await refreshWebsite(req, 'plans') });
   }),
 );
 
@@ -586,9 +588,8 @@ cmsRouter.get(
 
 cmsRouter.post(
   '/revalidate',
-  asyncHandler(async (_req, res) => {
-    revalidateWebsite('manual');
-    res.json({ ok: true });
+  asyncHandler(async (req, res) => {
+    res.json({ ok: true, website: await refreshWebsite(req, 'manual') });
   }),
 );
 

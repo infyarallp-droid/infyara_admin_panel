@@ -3,8 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, apiError } from '../../lib/api';
 import { fmtDateTime } from '../../lib/format';
 import MediaPicker from '../../components/MediaPicker';
-import { Badge, Button, Callout, Card, EmptyState, Field, Input, Loading, Modal, PageHeader, Select, Textarea, useFeedback } from '../../components/ui';
-import { RowActions, StatusBadge, useCollectionActions, usePreview, type PublishStatus } from './shared';
+import { Badge, Button, Callout, Card, EmptyState, Field, Input, Loading, Modal, PageHeader, Select, Textarea } from '../../components/ui';
+import { RowActions, StatusBadge, useCollectionActions, usePreview, useWebsiteToast, type PublishStatus } from './shared';
 
 type VideoSource = 'NONE' | 'YOUTUBE' | 'VIMEO' | 'UPLOAD';
 interface Testimonial {
@@ -100,7 +100,7 @@ export default function Testimonials() {
 
 function TestimonialForm({ item, onClose }: { item: Testimonial | null; onClose: () => void }) {
   const qc = useQueryClient();
-  const { toast } = useFeedback();
+  const websiteToast = useWebsiteToast();
   const [form, setForm] = useState({
     studentName: item?.studentName ?? '',
     quote: item?.quote ?? '',
@@ -126,9 +126,9 @@ function TestimonialForm({ item, onClose }: { item: Testimonial | null; onClose:
       const body = { ...form, videoUrl: hasVideo ? form.videoUrl : '' };
       return item ? (await api.put(`/api/cms/testimonials/${item.id}`, body)).data : (await api.post('/api/cms/testimonials', body)).data;
     },
-    onSuccess: () => {
+    onSuccess: (r) => {
       qc.invalidateQueries({ queryKey: ['cms', 'testimonials'] });
-      toast('Testimonial saved');
+      websiteToast('Testimonial saved', r.website, form.status === 'PUBLISHED' || item?.status === 'PUBLISHED');
       onClose();
     },
     onError: async (e) => setError(await apiError(e)),

@@ -715,3 +715,21 @@ export const MESSAGE_PLACEHOLDERS = [
 export function fillPlaceholders(params: string[], values: Record<string, string | null | undefined>): string[] {
   return params.map((p) => p.replace(/\{([a-z_]+)\}/g, (_m, key: string) => values[key] ?? '').trim());
 }
+
+/**
+ * What happened when the API asked the public website to refresh its cached pages after a change
+ * (returned by the admin's content routes and by the "Test website connection" check).
+ */
+export type WebsiteRefresh =
+  | { status: 'refreshed'; ms: number }
+  | { status: 'not_configured'; missing: string[] }
+  | {
+      status: 'failed';
+      /** secret_rejected: 401/403 · not_website: something else answered (parked domain, redirect, 404) ·
+       *  unreachable: no connection · timeout: no answer in time · http_error: the website answered 5xx etc. */
+      problem: 'secret_rejected' | 'not_website' | 'unreachable' | 'timeout' | 'http_error';
+      httpStatus?: number;
+      /** Where the address redirects to, when it does (WEBSITE_URL should be the final address). */
+      redirectTo?: string;
+      ms: number;
+    };

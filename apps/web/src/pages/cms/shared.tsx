@@ -1,8 +1,24 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import type { WebsiteRefresh } from '@moksha/shared';
 import { api, apiError } from '../../lib/api';
 import { Badge, Button, useFeedback } from '../../components/ui';
 
 export type PublishStatus = 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
+
+/**
+ * Toast after a change that reaches the public website. Says whether the website really refreshed
+ * (the API's `website` answer) instead of always promising it did. Pass `affectsWebsite = false`
+ * for changes visitors cannot see (e.g. saving a draft that was never published).
+ */
+export function useWebsiteToast() {
+  const { toast } = useFeedback();
+  return (done: string, website?: WebsiteRefresh | null, affectsWebsite = true) => {
+    if (!affectsWebsite || !website) return toast(done);
+    if (website.status === 'refreshed') return toast(`${done} — website updated`);
+    if (website.status === 'not_configured') return toast(`${done} — the website shows it within 5 minutes (instant refresh is not set up)`, 'info');
+    toast(`${done}, but the website could not be refreshed — it shows within 5 minutes. Admins: Audit Log & Jobs → Test website connection`, 'error');
+  };
+}
 
 export function StatusBadge({ status }: { status: PublishStatus }) {
   return status === 'PUBLISHED' ? <Badge tone="green">Published</Badge> : status === 'DRAFT' ? <Badge tone="amber">Draft</Badge> : <Badge>Archived</Badge>;
@@ -28,22 +44,23 @@ export function usePreview() {
 export function useCollectionActions(collection: string) {
   const qc = useQueryClient();
   const { toast, confirm } = useFeedback();
+  const websiteToast = useWebsiteToast();
   const refresh = () => qc.invalidateQueries({ queryKey: ['cms', collection] });
   const onError = async (e: unknown) => toast(await apiError(e), 'error');
 
   const setStatus = useMutation({
     mutationFn: async ({ id, status }: { id: string; status: PublishStatus }) => (await api.patch(`/api/cms/${collection}/${id}/status`, { status })).data,
-    onSuccess: (_r, v) => {
+    onSuccess: (r, v) => {
       refresh();
-      toast(v.status === 'PUBLISHED' ? 'Published' : v.status === 'ARCHIVED' ? 'Archived' : 'Moved to drafts');
+      websiteToast(v.status === 'PUBLISHED' ? 'Published' : v.status === 'ARCHIVED' ? 'Archived' : 'Moved to drafts', r.website);
     },
     onError,
   });
   const remove = useMutation({
     mutationFn: async (id: string) => (await api.delete(`/api/cms/${collection}/${id}`)).data,
-    onSuccess: () => {
+    onSuccess: (r) => {
       refresh();
-      toast('Deleted');
+      websiteToast('Deleted', r.website);
     },
     onError,
   });

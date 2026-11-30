@@ -7,6 +7,7 @@ import { asyncHandler, HttpError } from '../../lib/http.js';
 import { safeEqual } from '../../lib/tokens.js';
 import { requireAuth, requireRole } from '../../middleware/auth.js';
 import { runTick } from '../../jobs/tick.js';
+import { checkWebsiteRefresh } from '../../lib/revalidate.js';
 
 // POST /internal/jobs/tick — the scheduler's entry point (secret-protected, no user login).
 export const jobsRouter = Router();
@@ -72,5 +73,14 @@ systemRouter.post(
   '/jobs/run',
   asyncHandler(async (_req, res) => {
     res.json({ ok: true, result: await runTick() });
+  }),
+);
+
+// POST /api/system/website-check — "Test website connection": asks the website to refresh now and
+// reports exactly what happened. Shows the website address (not secret); never the secret itself.
+systemRouter.post(
+  '/website-check',
+  asyncHandler(async (_req, res) => {
+    res.json({ ok: true, websiteUrl: env.WEBSITE_URL ?? null, result: await checkWebsiteRefresh() });
   }),
 );

@@ -2,8 +2,8 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, apiError } from '../../lib/api';
 import MediaPicker from '../../components/MediaPicker';
-import { Button, Card, EmptyState, Field, Input, Loading, Modal, PageHeader, Select, Textarea, useFeedback } from '../../components/ui';
-import { RowActions, StatusBadge, useCollectionActions, usePreview, type PublishStatus } from './shared';
+import { Button, Card, EmptyState, Field, Input, Loading, Modal, PageHeader, Select, Textarea } from '../../components/ui';
+import { RowActions, StatusBadge, useCollectionActions, usePreview, useWebsiteToast, type PublishStatus } from './shared';
 
 interface Member {
   id: string;
@@ -95,7 +95,7 @@ export default function Team() {
 
 function MemberForm({ member, onClose }: { member: Member | null; onClose: () => void }) {
   const qc = useQueryClient();
-  const { toast } = useFeedback();
+  const websiteToast = useWebsiteToast();
   const [form, setForm] = useState({
     name: member?.name ?? '',
     title: member?.title ?? '',
@@ -122,9 +122,9 @@ function MemberForm({ member, onClose }: { member: Member | null; onClose: () =>
       };
       return member ? (await api.put(`/api/cms/team/${member.id}`, body)).data : (await api.post('/api/cms/team', body)).data;
     },
-    onSuccess: () => {
+    onSuccess: (r) => {
       qc.invalidateQueries({ queryKey: ['cms', 'team'] });
-      toast(form.status === 'PUBLISHED' ? 'Saved and published' : 'Saved as draft');
+      websiteToast(form.status === 'PUBLISHED' ? 'Saved and published' : 'Saved as draft', r.website, form.status === 'PUBLISHED' || member?.status === 'PUBLISHED');
       onClose();
     },
     onError: async (e) => setError(await apiError(e)),

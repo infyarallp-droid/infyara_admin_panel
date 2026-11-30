@@ -5,7 +5,7 @@ import { useAuth } from '../../lib/auth';
 import { DELIVERY_MODE, inr } from '../../lib/format';
 import MediaPicker from '../../components/MediaPicker';
 import { Badge, Button, Callout, Card, EmptyState, Field, Input, Loading, Modal, PageHeader, Textarea, Toggle, useFeedback } from '../../components/ui';
-import { usePreview } from './shared';
+import { usePreview, useWebsiteToast } from './shared';
 
 interface Plan {
   id: string;
@@ -33,15 +33,16 @@ export default function Programmes() {
   const { user } = useAuth();
   const qc = useQueryClient();
   const { toast, confirm } = useFeedback();
+  const websiteToast = useWebsiteToast();
   const preview = usePreview();
   const [editing, setEditing] = useState<Course | null>(null);
   const canSell = ['SUPER_ADMIN', 'ADMIN'].includes(user?.role ?? '');
   const { data, isLoading } = useQuery({ queryKey: ['cms', 'programmes'], queryFn: async () => (await api.get('/api/cms/programmes')).data });
   const online = useMutation({
     mutationFn: async ({ planId, on }: { planId: string; on: boolean }) => (await api.put(`/api/cms/plans/${planId}/online`, { isOnlinePurchasable: on })).data,
-    onSuccess: (_r, v) => {
+    onSuccess: (r, v) => {
       qc.invalidateQueries({ queryKey: ['cms', 'programmes'] });
-      toast(v.on ? 'Students can now buy this plan on the website' : 'Removed from online sale');
+      websiteToast(v.on ? 'Now on sale online' : 'Removed from online sale', r.website);
     },
     onError: async (e) => toast(await apiError(e), 'error'),
   });
@@ -125,7 +126,7 @@ export default function Programmes() {
 
 function CourseForm({ course, onClose }: { course: Course; onClose: () => void }) {
   const qc = useQueryClient();
-  const { toast } = useFeedback();
+  const websiteToast = useWebsiteToast();
   const suggested = course.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
   const [form, setForm] = useState({
     slug: course.slug ?? suggested,
@@ -138,9 +139,9 @@ function CourseForm({ course, onClose }: { course: Course; onClose: () => void }
   const [error, setError] = useState('');
   const save = useMutation({
     mutationFn: async () => (await api.put(`/api/cms/programmes/${course.id}`, form)).data,
-    onSuccess: () => {
+    onSuccess: (r) => {
       qc.invalidateQueries({ queryKey: ['cms', 'programmes'] });
-      toast('Saved — the website updates within a few seconds');
+      websiteToast('Saved', r.website);
       onClose();
     },
     onError: async (e) => setError(await apiError(e)),

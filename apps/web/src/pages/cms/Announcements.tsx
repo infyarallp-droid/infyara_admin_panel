@@ -2,8 +2,8 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, apiError } from '../../lib/api';
 import { fmtDateTime } from '../../lib/format';
-import { Badge, Button, Card, EmptyState, Field, Input, Loading, Modal, PageHeader, Select, useFeedback } from '../../components/ui';
-import { RowActions, StatusBadge, useCollectionActions, type PublishStatus } from './shared';
+import { Badge, Button, Card, EmptyState, Field, Input, Loading, Modal, PageHeader, Select } from '../../components/ui';
+import { RowActions, StatusBadge, useCollectionActions, useWebsiteToast, type PublishStatus } from './shared';
 
 interface Announcement {
   id: string;
@@ -85,7 +85,7 @@ export default function Announcements() {
 
 function AnnouncementForm({ item, onClose }: { item: Announcement | null; onClose: () => void }) {
   const qc = useQueryClient();
-  const { toast } = useFeedback();
+  const websiteToast = useWebsiteToast();
   const [form, setForm] = useState({
     message: item?.message ?? '',
     linkLabel: item?.linkLabel ?? '',
@@ -104,9 +104,9 @@ function AnnouncementForm({ item, onClose }: { item: Announcement | null; onClos
       };
       return item ? (await api.put(`/api/cms/announcements/${item.id}`, body)).data : (await api.post('/api/cms/announcements', body)).data;
     },
-    onSuccess: () => {
+    onSuccess: (r) => {
       qc.invalidateQueries({ queryKey: ['cms', 'announcements'] });
-      toast('Saved');
+      websiteToast('Saved', r.website, form.status === 'PUBLISHED' || item?.status === 'PUBLISHED');
       onClose();
     },
     onError: async (e) => setError(await apiError(e)),

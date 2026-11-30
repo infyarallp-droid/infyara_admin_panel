@@ -4,7 +4,7 @@ import { api, apiError, uploadMedia, type MediaAsset } from '../../lib/api';
 import { fmtDateTime } from '../../lib/format';
 import { MediaLibraryDialog } from '../../components/MediaPicker';
 import { Button, Card, EmptyState, Field, Input, Loading, Modal, PageHeader, Select, Tabs, useFeedback } from '../../components/ui';
-import { RowActions, StatusBadge, useCollectionActions, usePreview, type PublishStatus } from './shared';
+import { RowActions, StatusBadge, useCollectionActions, usePreview, useWebsiteToast, type PublishStatus } from './shared';
 
 interface GalleryItem {
   id: string;
@@ -38,6 +38,7 @@ export default function Gallery() {
 function GalleryList() {
   const qc = useQueryClient();
   const { toast } = useFeedback();
+  const websiteToast = useWebsiteToast();
   const preview = usePreview();
   const [picking, setPicking] = useState<'IMAGE' | 'VIDEO' | null>(null);
   const [editing, setEditing] = useState<GalleryItem | null>(null);
@@ -49,7 +50,8 @@ function GalleryList() {
 
   const add = async (asset: MediaAsset) => {
     try {
-      await api.post('/api/cms/gallery', { kind: asset.kind, url: asset.url, alt: asset.alt ?? '', status: 'PUBLISHED' });
+      // wait=0: don't wait for the website after each file; uploadMany checks once at the end.
+      await api.post('/api/cms/gallery?wait=0', { kind: asset.kind, url: asset.url, alt: asset.alt ?? '', status: 'PUBLISHED' });
       qc.invalidateQueries({ queryKey: ['cms', 'gallery'] });
     } catch (e) {
       toast(await apiError(e), 'error');
@@ -69,7 +71,13 @@ function GalleryList() {
     }
     setUploading(null);
     if (fileInput.current) fileInput.current.value = '';
-    if (done) toast(`${done} added to the gallery`);
+    if (done) {
+      const website = await api.post('/api/cms/revalidate').then(
+        (r) => r.data.website,
+        () => undefined,
+      );
+      websiteToast(`${done} added to the gallery`, website);
+    }
   };
 
   return (
@@ -136,12 +144,13 @@ function GalleryList() {
 function GalleryItemForm({ item, onClose }: { item: GalleryItem; onClose: () => void }) {
   const qc = useQueryClient();
   const { toast } = useFeedback();
+  const websiteToast = useWebsiteToast();
   const [form, setForm] = useState({ caption: item.caption ?? '', alt: item.alt ?? '', album: item.album ?? '', status: item.status });
   const save = useMutation({
     mutationFn: async () => (await api.put(`/api/cms/gallery/${item.id}`, { ...form, kind: item.kind, url: item.url, posterUrl: item.posterUrl })).data,
-    onSuccess: () => {
+    onSuccess: (r) => {
       qc.invalidateQueries({ queryKey: ['cms', 'gallery'] });
-      toast('Saved');
+      websiteToast('Saved', r.website, form.status === 'PUBLISHED' || item.status === 'PUBLISHED');
       onClose();
     },
     onError: async (e) => toast(await apiError(e), 'error'),
