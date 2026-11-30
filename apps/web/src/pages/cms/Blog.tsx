@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, apiError, uploadMedia } from '../../lib/api';
 import MediaPicker, { MediaLibraryDialog } from '../../components/MediaPicker';
 import { Badge, Button, Card, EmptyState, Field, Input, Loading, Modal, PageHeader, Select, Textarea, useFeedback } from '../../components/ui';
-import { StatusBadge, useCollectionActions, usePreview, type PublishStatus } from './shared';
+import { StatusBadge, useCollectionActions, usePreview, useWebsiteToast, type PublishStatus } from './shared';
 
 interface Post {
   id: string;
@@ -121,7 +121,7 @@ const toDateInput = (iso: string | null) => (iso ? new Date(new Date(iso).getTim
 
 function PostForm({ post, onClose }: { post: Post | null; onClose: () => void }) {
   const qc = useQueryClient();
-  const { toast } = useFeedback();
+  const websiteToast = useWebsiteToast();
   const preview = usePreview();
   const [form, setForm] = useState({
     title: post?.title ?? '',
@@ -155,11 +155,11 @@ function PostForm({ post, onClose }: { post: Post | null; onClose: () => void })
         publishedAt: form.publishedAt ? new Date(`${form.publishedAt}T12:00:00`).toISOString() : null,
       };
       const res = post ? (await api.put(`/api/cms/blog/${post.id}`, body)).data : (await api.post('/api/cms/blog', body)).data;
-      return { item: res.item as Post, then };
+      return { item: res.item as Post, then, website: res.website };
     },
-    onSuccess: ({ item, then }) => {
+    onSuccess: ({ item, then, website }) => {
       qc.invalidateQueries({ queryKey: ['cms', 'blog'] });
-      toast(form.status === 'PUBLISHED' ? 'Saved and published' : 'Saved as draft');
+      websiteToast(form.status === 'PUBLISHED' ? 'Saved and published' : 'Saved as draft', website, form.status === 'PUBLISHED' || post?.status === 'PUBLISHED');
       if (then === 'preview') preview(`/blog/${item.slug}`);
       onClose();
     },

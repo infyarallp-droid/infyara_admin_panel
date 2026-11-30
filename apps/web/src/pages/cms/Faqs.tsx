@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, apiError } from '../../lib/api';
-import { Badge, Button, Card, EmptyState, Field, Input, Loading, Modal, PageHeader, Select, Textarea, useFeedback } from '../../components/ui';
-import { RowActions, StatusBadge, useCollectionActions, type PublishStatus } from './shared';
+import { Badge, Button, Card, EmptyState, Field, Input, Loading, Modal, PageHeader, Select, Textarea } from '../../components/ui';
+import { RowActions, StatusBadge, useCollectionActions, useWebsiteToast, type PublishStatus } from './shared';
 
 interface Faq {
   id: string;
@@ -66,14 +66,14 @@ export default function Faqs() {
 
 function FaqForm({ item, defaultPage, onClose }: { item: Faq | null; defaultPage: Faq['page']; onClose: () => void }) {
   const qc = useQueryClient();
-  const { toast } = useFeedback();
+  const websiteToast = useWebsiteToast();
   const [form, setForm] = useState({ question: item?.question ?? '', answer: item?.answer ?? '', page: item?.page ?? defaultPage, status: item?.status ?? ('PUBLISHED' as PublishStatus) });
   const [error, setError] = useState('');
   const save = useMutation({
     mutationFn: async () => (item ? (await api.put(`/api/cms/faqs/${item.id}`, form)).data : (await api.post('/api/cms/faqs', form)).data),
-    onSuccess: () => {
+    onSuccess: (r) => {
       qc.invalidateQueries({ queryKey: ['cms', 'faqs'] });
-      toast('Saved');
+      websiteToast('Saved', r.website, form.status === 'PUBLISHED' || item?.status === 'PUBLISHED');
       onClose();
     },
     onError: async (e) => setError(await apiError(e)),

@@ -5,7 +5,7 @@ import { api, apiError } from '../../lib/api';
 import { fmtDateTime } from '../../lib/format';
 import MediaPicker from '../../components/MediaPicker';
 import { Badge, Button, Callout, Card, Field, Input, Loading, PageHeader, Select, Textarea, useFeedback } from '../../components/ui';
-import { usePreview } from './shared';
+import { usePreview, useWebsiteToast } from './shared';
 
 type Data = Record<string, unknown>;
 
@@ -74,6 +74,7 @@ export default function WebsiteContent() {
 function BlockEditor({ blockKey }: { blockKey: string }) {
   const qc = useQueryClient();
   const { toast, confirm } = useFeedback();
+  const websiteToast = useWebsiteToast();
   const preview = usePreview();
   const { data, isLoading } = useQuery({ queryKey: ['cms-block', blockKey], queryFn: async () => (await api.get(`/api/cms/blocks/${blockKey}`)).data });
   const [form, setForm] = useState<Data | null>(null);
@@ -95,11 +96,12 @@ function BlockEditor({ blockKey }: { blockKey: string }) {
 
   const save = useMutation({
     mutationFn: async (publish: boolean) => (await api.put(`/api/cms/blocks/${blockKey}`, { data: form, publish })).data,
-    onSuccess: (_r, publish) => {
+    onSuccess: (r, publish) => {
       setDirty(false);
       qc.invalidateQueries({ queryKey: ['cms-blocks'] });
       qc.invalidateQueries({ queryKey: ['cms-block', blockKey] });
-      toast(publish ? 'Published — the website updates within a few seconds' : 'Draft saved (not yet live)');
+      if (publish) websiteToast('Published', r.website);
+      else toast('Draft saved (not yet live)');
     },
     onError: async (e) => toast(await apiError(e), 'error'),
   });
