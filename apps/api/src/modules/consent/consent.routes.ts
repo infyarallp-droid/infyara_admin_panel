@@ -1,17 +1,16 @@
-import fs from 'node:fs/promises';
 import path from 'node:path';
 import { Router } from 'express';
 import multer from 'multer';
 import { z } from 'zod';
 import { prisma } from '../../lib/prisma.js';
-import { env } from '../../lib/env.js';
 import { asyncHandler, HttpError } from '../../lib/http.js';
-import { businessDate, dateOnly, requireISODate, today, toISODate } from '../../lib/dates.js';
+import { dateOnly, requireISODate, today, toISODate } from '../../lib/dates.js';
+import { audit } from '../../lib/audit.js';
 import { requireAuth, requireRole } from '../../middleware/auth.js';
-import { getObject, putObject, uploadDir } from '../../lib/storage.js';
-import { generateConsentPdf, type ConsentSnapshot, type SignatureImage } from '../../lib/pdf/consentPdf.js';
-import { summarizePayment } from '../billing/billing.service.js';
+import { getObject, putObject } from '../../lib/storage.js';
+import type { ConsentSnapshot } from '../../lib/pdf/consentPdf.js';
 import { invoiceSummarySelect } from '../enrollments/enrollments.service.js';
+import { archiveConsentPdf, buildConsentPdf, DEFAULT_TITLE, EMPTY_SNAPSHOT, formInclude, liveFee, loadForm, type StoredSnapshot } from './consent.service.js';
 
 export const consentRouter = Router();
 consentRouter.use(requireAuth);
@@ -24,15 +23,11 @@ const SCAN_TYPES: Record<string, string> = {
   'application/pdf': '.pdf',
 };
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024, files: 1 } });
-const paiseToRupees = (v: bigint | null | undefined) => (v == null ? null : Number(v) / 100);
 const idParam = (value: string, what = 'consent form') => {
   const parsed = z.string().uuid().safeParse(value);
   if (!parsed.success) throw new HttpError(400, `Invalid ${what} id`);
   return parsed.data;
 };
-
-const EMPTY_SNAPSHOT: ConsentSnapshot = { healthOptions: [], clauses: { safety: [], policies: [], conduct: [], final: [] } };
-const DEFAULT_TITLE = 'Student Consent, Risk Acknowledgement & Code of Conduct';
 
 // ───────────── Templates (editable default content) ─────────────
 
@@ -65,7 +60,11 @@ const templateSchema = z.object({
       policies: z.array(z.string()),
       conduct: z.array(z.string()),
       final: z.array(z.string()),
+      /** Extra clauses for online classes (website bookings); a default is used when absent. */
+      online: z.array(z.string()).optional(),
     }),
+    /** Health keys that need a doctor's clearance before booking online; a default list is used when absent. */
+    highRiskKeys: z.array(z.string()).optional(),
   }),
   activate: z.boolean().default(true),
 });
@@ -128,32 +127,6 @@ const formSchema = z.object({
   studentSignedDate: z.string().optional(),
   guardianSignedDate: z.string().optional(),
 });
-
-const formInclude = {
-  student: true,
-  uploads: { orderBy: { uploadedAt: 'desc' as const } },
-  enrollment: {
-    include: {
-      coursePlan: { include: { course: true } },
-      classTiming: true,
-      invoices: { select: invoiceSummarySelect, orderBy: { createdAt: 'asc' as const } },
-    },
-  },
-};
-
-/** Fee position shown on the form: live from the enrolment's invoice while it is a draft. */
-function liveFee(form: {
-  enrollment: { pricePaise: bigint; discountPaise: bigint; invoices: Parameters<typeof summarizePayment>[0] } | null;
-  feePaise: bigint | null;
-  amountPaidPaise: bigint | null;
-  balancePaise: bigint | null;
-}) {
-  if (!form.enrollment) return { feePaise: form.feePaise, amountPaidPaise: form.amountPaidPaise, balancePaise: form.balancePaise };
-  const net = form.enrollment.pricePaise - form.enrollment.discountPaise;
-  const pay = summarizePayment(form.enrollment.invoices);
-  if (pay.status === 'NONE') return { feePaise: net, amountPaidPaise: 0n, balancePaise: net };
-  return { feePaise: pay.totalPaise, amountPaidPaise: pay.paidPaise, balancePaise: pay.balancePaise };
-}
 
 // Create a draft consent form for a student (optionally for one of their enrolments).
 // Re-uses an open draft for the same student + enrolment, so a double click on
@@ -282,98 +255,6 @@ consentRouter.put(
   }),
 );
 
-/** Read a stored signature. New ones are data URLs; older ones are file URLs. */
-async function loadSignature(value: string | null): Promise<SignatureImage | null> {
-  if (!value) return null;
-  try {
-    const m = /^data:(image\/[a-z]+);base64,(.+)$/.exec(value);
-    if (m) return { mime: m[1], bytes: Buffer.from(m[2], 'base64') };
-    const local = `${env.API_PUBLIC_URL}/uploads/`;
-    if (value.startsWith(local)) {
-      const full = path.resolve(uploadDir, decodeURIComponent(value.slice(local.length)));
-      if (!full.startsWith(uploadDir + path.sep)) return null;
-      return { mime: full.endsWith('.png') ? 'image/png' : 'image/jpeg', bytes: await fs.readFile(full) };
-    }
-    if (/^https:\/\//.test(value)) {
-      const resp = await fetch(value, { signal: AbortSignal.timeout(8000) });
-      if (!resp.ok) return null;
-      return { mime: resp.headers.get('content-type') ?? 'image/png', bytes: Buffer.from(await resp.arrayBuffer()) };
-    }
-  } catch {
-    // A signature that cannot be read leaves a blank line on the PDF rather than failing it.
-  }
-  return null;
-}
-
-type FullForm = NonNullable<Awaited<ReturnType<typeof loadForm>>>;
-const loadForm = (id: string) => prisma.consentForm.findUnique({ where: { id }, include: formInclude });
-
-interface StoredSnapshot extends ConsentSnapshot {
-  title?: string;
-  student?: {
-    fullName: string;
-    studentCode: string | null;
-    mobile: string;
-    email: string | null;
-    isMinor: boolean;
-    emergencyContactName: string | null;
-    emergencyContactRelation: string | null;
-    emergencyContactPhone: string | null;
-  };
-  period?: { start: string; end: string } | null;
-}
-
-/** Build the PDF for a form: from the frozen snapshot once finalised, from live data while a draft. */
-async function buildConsentPdf(form: FullForm): Promise<Buffer> {
-  const frozen = form.status === 'FINALIZED' ? (form.clauseSnapshot as unknown as StoredSnapshot | null) : null;
-  const template = frozen
-    ? null
-    : (form.templateVersion != null
-        ? await prisma.consentTemplate.findFirst({ where: { version: form.templateVersion } })
-        : null) ?? (await prisma.consentTemplate.findFirst({ where: { isActive: true }, orderBy: { version: 'desc' } }));
-  const snapshot: ConsentSnapshot = frozen ?? (template?.sections as unknown as ConsentSnapshot | undefined) ?? EMPTY_SNAPSHOT;
-  if (!snapshot.clauses || !Array.isArray(snapshot.healthOptions)) {
-    throw new HttpError(409, 'The consent template is incomplete — review it under Consent Templates before generating the PDF');
-  }
-  const student = frozen?.student ?? form.student;
-  const fee = form.status === 'DRAFT' ? liveFee(form) : form;
-  const period =
-    frozen?.period ??
-    (form.enrollment ? { start: toISODate(form.enrollment.startDate), end: toISODate(form.enrollment.endDate) } : null);
-
-  return generateConsentPdf({
-    title: frozen?.title ?? template?.title ?? DEFAULT_TITLE,
-    consentId: form.id,
-    templateVersion: form.templateVersion,
-    status: form.status,
-    studentName: student.fullName,
-    studentCode: student.studentCode,
-    mobile: student.mobile,
-    email: student.email,
-    isMinor: student.isMinor,
-    formDate: toISODate(form.formDate),
-    finalizedDate: form.finalizedAt ? businessDate(form.finalizedAt) : null,
-    batchTiming: form.batchTimingLabel,
-    emergencyContactName: student.emergencyContactName,
-    emergencyContactRelation: student.emergencyContactRelation,
-    emergencyContactPhone: student.emergencyContactPhone,
-    courseName: form.courseName,
-    planTitle: form.planTitle,
-    periodStart: period?.start,
-    periodEnd: period?.end,
-    feeRupees: paiseToRupees(fee.feePaise),
-    paidRupees: paiseToRupees(fee.amountPaidPaise),
-    balanceRupees: paiseToRupees(fee.balancePaise),
-    healthFlags: (form.healthFlags as Record<string, boolean>) ?? {},
-    healthOther: form.healthOther,
-    snapshot,
-    studentSignature: await loadSignature(form.studentSignatureUrl),
-    studentSignedDate: form.studentSignedDate ? toISODate(form.studentSignedDate) : null,
-    guardianSignature: await loadSignature(form.guardianSignatureUrl),
-    guardianSignedDate: form.guardianSignedDate ? toISODate(form.guardianSignedDate) : null,
-  });
-}
-
 // GET /forms/:id/pdf — download / open / print.
 // Works for drafts too (blank signature lines) so the form can be printed and
 // signed on paper, then uploaded as a signed scan.
@@ -406,14 +287,9 @@ consentRouter.post(
       return res.json({ ok: true, form, pdfPath, pdfUrl: form.pdfUrl, alreadyFinalized: true });
     }
 
-    const missing = [
-      !form.consentSafetyAck && 'Section 2 (Consent & Safety)',
-      !form.studioPoliciesAck && 'Section 3 (Studio Policies)',
-      !form.codeOfConductAck && 'Section 4 (Code of Conduct)',
-      !form.finalAck && 'Section 5 (Final Acknowledgement)',
-    ].filter(Boolean);
-    if (missing.length) {
-      throw new HttpError(400, `Tick the acknowledgement for: ${missing.join(', ')} before finalizing`);
+    // The form asks with one tick that covers sections 2 to 5; each is still recorded.
+    if (!form.consentSafetyAck || !form.studioPoliciesAck || !form.codeOfConductAck || !form.finalAck) {
+      throw new HttpError(400, 'Tick "I have read and agree to sections 2 to 5" before finalizing');
     }
     // Signed either on the signature pad, or on paper with the signed copy uploaded.
     if (!form.studentSignatureUrl && !form.uploads.length) {
@@ -471,18 +347,30 @@ consentRouter.post(
 
     // 3) Archive a copy in file storage when available (best effort — the PDF can
     //    always be regenerated from the frozen record).
-    let pdfUrl: string | null = null;
-    if (flipped.count === 1) {
-      try {
-        const stored = await putObject('consent', `consent-${id}.pdf`, pdf, 'application/pdf');
-        pdfUrl = stored.url;
-        await prisma.consentForm.update({ where: { id }, data: { pdfUrl } });
-      } catch (err) {
-        console.error(`[consent] could not archive PDF for form ${id} (form is finalized; PDF is served on demand)`, err);
-      }
-    }
+    const pdfUrl = flipped.count === 1 ? await archiveConsentPdf(id, pdf) : null;
     const updated = await loadForm(id);
     res.json({ ok: true, form: updated, pdfPath, pdfUrl: pdfUrl ?? updated?.pdfUrl ?? null, alreadyFinalized: flipped.count === 0 });
+  }),
+);
+
+// Trainer review of the health conditions a student declared (online bookings arrive as PENDING).
+consentRouter.post(
+  '/forms/:id/health-review',
+  requireRole('SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TRAINER'),
+  asyncHandler(async (req, res) => {
+    const id = idParam(req.params.id);
+    const input = z
+      .object({ status: z.enum(['CLEARED', 'NOT_SUITABLE']), note: z.string().trim().max(1000).optional() })
+      .parse(req.body);
+    if (input.status === 'NOT_SUITABLE' && !input.note) throw new HttpError(400, 'Say why, so the studio can explain it to the student');
+    const form = await prisma.consentForm.findUnique({ where: { id }, select: { id: true } });
+    if (!form) throw new HttpError(404, 'Consent form not found');
+    const updated = await prisma.consentForm.update({
+      where: { id },
+      data: { healthReview: input.status, healthReviewNote: input.note ?? null, healthReviewedById: req.user!.sub, healthReviewedAt: new Date() },
+    });
+    await audit(prisma, { userId: req.user!.sub, action: 'CONSENT_HEALTH_REVIEWED', entity: 'consent_form', entityId: id, meta: { status: input.status } });
+    res.json({ ok: true, form: updated });
   }),
 );
 

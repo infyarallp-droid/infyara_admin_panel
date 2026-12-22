@@ -30,6 +30,10 @@ import { publicContentRouter } from './modules/cms/public.routes.js';
 import { chatbotRouter } from './modules/chatbot/chatbot.routes.js';
 import { whatsappAdminRouter } from './modules/whatsapp/whatsapp.routes.js';
 import { paymentsRouter } from './modules/payments/payments.routes.js';
+import { accountBookingsRouter } from './modules/bookings/bookings.account.routes.js';
+import { bookingsRouter } from './modules/bookings/bookings.routes.js';
+import { bookingPublicRouter } from './modules/bookings/bookings.public.routes.js';
+import { classesRouter } from './modules/classes/classes.routes.js';
 import { jobsRouter, systemRouter } from './modules/system/system.routes.js';
 import { webOrigins } from './lib/env.js';
 
@@ -85,9 +89,11 @@ app.use('/webhooks/razorpay', razorpayRouter);
 
 // Website accounts (called by the website's server with the service key)
 app.use('/api/customer-auth', customerAuthRouter);
+app.use('/api/account/bookings', accountBookingsRouter);
 app.use('/api/account', accountRouter);
 // Public website content (read-only)
 app.use('/api/public/chat', chatbotRouter);
+app.use('/api/public/booking', bookingPublicRouter);
 app.use('/api/public', publicContentRouter);
 // Admin modules
 app.use('/api/website-logins', websiteLoginsRouter);
@@ -95,6 +101,8 @@ app.use('/api/zoom-classes', zoomRouter);
 app.use('/api/cms', cmsRouter);
 app.use('/api/whatsapp', whatsappAdminRouter);
 app.use('/api/payments', paymentsRouter);
+app.use('/api/bookings', bookingsRouter);
+app.use('/api/classes', classesRouter);
 app.use('/api/system', systemRouter);
 // Scheduler entry point (CRON_SECRET)
 app.use('/internal/jobs', jobsRouter);

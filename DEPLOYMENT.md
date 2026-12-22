@@ -231,6 +231,32 @@ cron is no longer needed (the tick runs it once per day); running both is harmle
 - **Database**: not needed for a code rollback. If you must restore data, use the Neon branch created before deploying. Do **not** drop the new tables by hand.
 - **Website only**: Vercel → Deployments → previous deployment → *Promote to production*.
 
+## Release: online booking with consent form (migration `*_booking_flow`)
+
+Booking on the website (batch, details, health, consent form with one agreement tick, signature, payment), deposits
+(every booking is confirmed on payment; health answers go to the trainer as a note), and the admin *Bookings* page, and the single *Classes* page that replaces Courses and Website → Programmes. Staff guide: docs/ADMIN_GUIDE.md → Classes, Bookings.
+
+### What the migration does
+Additive only: tables `bookings` and `booking_documents`; new nullable/defaulted columns on `consent_forms`
+(online signing evidence, health review), `course_plans.deposit_paise`, `courses.requires_certificate`/`min_age`,
+`class_timings.starts_on`, `payment_orders.booking_id`; two new payment statuses `ON_HOLD` and `REFUNDED`.
+
+### Deploy order
+1. Back up (Neon restore point / branch).
+2. **API first** (Render applies the migration). No new environment variables.
+3. **Website and admin panel** (Vercel). Both need the new API: the website's Book buttons and the admin Classes and Bookings pages.
+
+### After deploying
+- [ ] *Classes*: for each class taking online bookings, set its prices, class times with **Seats**, and a start date on teacher-training groups.
+- [ ] *Classes*: a deposit on teacher-training courses if you want one. Then **Put on website**.
+- [ ] *Sign-up form*: check the wording. Online classes add three built-in clauses (not editable from the admin panel yet).
+- [ ] Have the consent wording and the health-data notice reviewed by a lawyer before taking real bookings.
+- [ ] Razorpay **test mode**: book a regular class end to end (confirmed + consent PDF), one with a health condition (still confirmed; the trainer gets a note), and a teacher training on its deposit (confirmed; balance invoiced).
+
+### Rolling back
+Code rollback is safe **until a booking has been held or declined**: older code cannot read payment orders with the
+new `ON_HOLD`/`REFUNDED` statuses, so its Online Payments list would fail. After that, fix forward instead.
+
 ## Local development (all three apps)
 
 ```bash

@@ -263,6 +263,19 @@ model ConsentForm {
   feePaise             BigInt?       @map("fee_paise")
   amountPaidPaise      BigInt?       @map("amount_paid_paise")
   balancePaise         BigInt?       @map("balance_paise")
+  /// DESK = filled in with staff at the studio; ONLINE = signed by the student on the website.
+  source               String        @default("DESK")
+  /// Exact moment an online form was signed (formDate keeps the calendar date).
+  signedAt             DateTime?     @map("signed_at")
+  /// Online signing evidence: { method: DRAWN|TYPED, typedName?, guardian?, ip, userAgent, bookingNo }.
+  signatureEvidence    Json?         @map("signature_evidence")
+  /// Separate consent to keep and use the health information (India's DPDP Act).
+  dataProcessingAck    Boolean       @default(false) @map("data_processing_ack")
+  /// Trainer review of the declared health conditions (null on forms made before reviews existed).
+  healthReview         HealthReview? @map("health_review")
+  healthReviewNote     String?       @map("health_review_note")
+  healthReviewedById   String?       @map("health_reviewed_by") @db.Uuid
+  healthReviewedAt     DateTime?     @map("health_reviewed_at")
   // Section 1 — health declaration
   healthFlags          Json?         @map("health_flags")
   healthOther          String?       @map("health_other")
@@ -316,26 +329,31 @@ model ConsentUpload {
 // ───────────────────────── Courses, timings, enrollments ─────────────────────────
 
 model Course {
-  id            String         @id @default(uuid()) @db.Uuid
+  id                  String         @id @default(uuid()) @db.Uuid
   /// Stable short code (used by the catalogue sync and the legacy import).
-  code          String?        @unique
-  name          String
-  category      CourseCategory
-  discipline    Discipline?
+  code                String?        @unique
+  name                String
+  category            CourseCategory
+  discipline          Discipline?
   /// Null = delivery mode not yet confirmed by the business.
-  deliveryMode  DeliveryMode?  @map("delivery_mode")
-  description   String?
-  isActive      Boolean        @default(true) @map("is_active")
+  deliveryMode        DeliveryMode?  @map("delivery_mode")
+  description         String?
+  isActive            Boolean        @default(true) @map("is_active")
   // ── Public website fields (the website's programme list comes from here) ──
   /// URL slug on the website, e.g. "regular-studio-yoga".
-  slug          String?        @unique
-  isPublished   Boolean        @default(false) @map("is_published")
-  publicSummary String?        @map("public_summary")
-  publicForWhom String?        @map("public_for_whom")
-  displayOrder  Int            @default(0) @map("display_order")
-  imageUrl      String?        @map("image_url")
-  createdAt     DateTime       @default(now()) @map("created_at")
-  updatedAt     DateTime       @updatedAt @map("updated_at")
+  slug                String?        @unique
+  isPublished         Boolean        @default(false) @map("is_published")
+  publicSummary       String?        @map("public_summary")
+  publicForWhom       String?        @map("public_for_whom")
+  displayOrder        Int            @default(0) @map("display_order")
+  imageUrl            String?        @map("image_url")
+  // ── Online booking rules ──
+  /// Applicants must upload a certificate of a completed foundational training (staff verify it).
+  requiresCertificate Boolean        @default(false) @map("requires_certificate")
+  /// Youngest age (in years, on the start date) that can be booked online; null = no limit.
+  minAge              Int?           @map("min_age")
+  createdAt           DateTime       @default(now()) @map("created_at")
+  updatedAt           DateTime       @updatedAt @map("updated_at")
 
   plans       CoursePlan[]
   timings     ClassTiming[]
@@ -356,11 +374,14 @@ model CoursePlan {
   isActive            Boolean      @default(true) @map("is_active")
   /// Students may buy this plan online from the website (its fee is then shown publicly).
   isOnlinePurchasable Boolean      @default(false) @map("is_online_purchasable")
+  /// Online bookings pay only this much up front; the balance is invoiced. Null = pay in full.
+  depositPaise        BigInt?      @map("deposit_paise")
   createdAt           DateTime     @default(now()) @map("created_at")
   updatedAt           DateTime     @updatedAt @map("updated_at")
 
   course      Course       @relation(fields: [courseId], references: [id], onDelete: Cascade)
   enrollments Enrollment[]
+  bookings    Booking[]
 
   @@index([courseId])
   @@map("course_plans")
@@ -376,6 +397,8 @@ model ClassTiming {
   endTime   DateTime? @map("end_time") @db.Time
   trainerId String?   @map("trainer_id") @db.Uuid
   capacity  Int?
+  /// A batch with a fixed start (e.g. a teacher-training cohort): online bookings start on this date.
+  startsOn  DateTime? @map("starts_on") @db.Date
   isActive  Boolean   @default(true) @map("is_active")
   createdAt DateTime  @default(now()) @map("created_at")
   updatedAt DateTime  @updatedAt @map("updated_at")
@@ -384,6 +407,7 @@ model ClassTiming {
   trainer     Employee?    @relation(fields: [trainerId], references: [id])
   enrollments Enrollment[]
   zoomClasses ZoomClass[]
+  bookings    Booking[]
 
   @@map("class_timings")
 }
@@ -789,6 +813,7 @@ model CustomerAccount {
   sessions    CustomerSession[]
   loginEvents CustomerLoginEvent[]
   orders      PaymentOrder[]
+  bookings    Booking[]
 
   @@index([createdAt])
   @@index([lastLoginAt])
@@ -1150,6 +1175,10 @@ enum OrderStatus {
   EXPIRED
   /// Money captured but could not be applied (e.g. invoice already settled) — staff must refund.
   NEEDS_REVIEW
+  /// Money captured for a booking that staff must approve first; applied on approval, refunded on decline.
+  ON_HOLD
+  /// Money returned in full without ever being applied (a booking declined or cancelled before confirmation).
+  REFUNDED
 }
 
 model PaymentOrder {
@@ -1157,9 +1186,10 @@ model PaymentOrder {
   gateway        String      @default("RAZORPAY")
   gatewayOrderId String      @unique @map("gateway_order_id")
   accountId      String      @map("account_id") @db.Uuid
-  /// INVOICE | PLAN
+  /// INVOICE | PLAN | BOOKING
   purpose        String
   invoiceId      String?     @map("invoice_id") @db.Uuid
+  bookingId      String?     @map("booking_id") @db.Uuid
   coursePlanId   String?     @map("course_plan_id") @db.Uuid
   planStartDate  DateTime?   @map("plan_start_date") @db.Date
   /// Amount computed on the server when the order was created.
@@ -1180,6 +1210,7 @@ model PaymentOrder {
 
   @@index([accountId, createdAt])
   @@index([status, updatedAt])
+  @@index([bookingId])
   @@map("payment_orders")
 }
 
@@ -1225,6 +1256,116 @@ model Refund {
 
   @@index([gatewayPaymentId])
   @@map("refunds")
+}
+
+// ───────────────────────── Online bookings (website) ─────────────────────────
+// A student books a plan + batch on the website: details → health → agreements →
+// signature → payment. Nothing is written to students/enrolments/consent forms
+// until the booking is confirmed, so abandoned bookings leave no studio records.
+
+enum BookingStatus {
+  /// Choosing and filling in the form.
+  DRAFT
+  /// Signed; a seat is held while the student pays.
+  PAYMENT_PENDING
+  /// Paid; staff must approve (certificate / health) before it is confirmed.
+  UNDER_REVIEW
+  CONFIRMED
+  /// Turned down by staff; the money is refunded.
+  DECLINED
+  CANCELLED
+  /// Never paid.
+  EXPIRED
+}
+
+enum HealthReview {
+  NOT_NEEDED
+  PENDING
+  CLEARED
+  NOT_SUITABLE
+}
+
+model Booking {
+  id                String        @id @default(uuid()) @db.Uuid
+  /// Human-readable reference, e.g. BK-0007.
+  bookingNo         String        @unique @map("booking_no")
+  accountId         String        @map("account_id") @db.Uuid
+  coursePlanId      String        @map("course_plan_id") @db.Uuid
+  classTimingId     String?       @map("class_timing_id") @db.Uuid
+  /// STUDIO | ONLINE — chosen by the student when the course runs both ways.
+  mode              String        @default("STUDIO")
+  startDate         DateTime      @map("start_date") @db.Date
+  endDate           DateTime      @map("end_date") @db.Date
+  status            BookingStatus @default(DRAFT)
+  /// Full fee incl. tax, fixed when payment starts.
+  feePaise          BigInt?       @map("fee_paise")
+  /// Charged now: the plan's deposit, or the full fee.
+  amountDuePaise    BigInt?       @map("amount_due_paise")
+  isDeposit         Boolean       @default(false) @map("is_deposit")
+  /// The seat is held for this booking until then (only while PAYMENT_PENDING).
+  holdExpiresAt     DateTime?     @map("hold_expires_at")
+  /// { dob, gender, address, emergencyContact: { name, relation, phone } }
+  details           Json?
+  /// Health answers, acknowledgements and (once signed) the signature + frozen wording.
+  consent           Json?
+  /// Teacher training: { practiceMonths, styles, attendAll, goals }
+  trainingAnswers   Json?         @map("training_answers")
+  /// Why staff must approve: CERTIFICATE and/or HEALTH. Empty = confirmed on payment.
+  reviewReasons     String[]      @default([]) @map("review_reasons")
+  /// Staff note for the teaching team (e.g. "avoid deep forward folds").
+  reviewNote        String?       @map("review_note")
+  /// Shown to the student: what staff asked for, or why the booking was declined.
+  studentMessage    String?       @map("student_message")
+  infoRequestedAt   DateTime?     @map("info_requested_at")
+  /// The student's answer to "Ask for more info".
+  studentReply      String?       @map("student_reply")
+  repliedAt         DateTime?     @map("replied_at")
+  /// When the paid booking entered review (drives the 24h reminder / 48h escalation).
+  reviewStartedAt   DateTime?     @map("review_started_at")
+  /// Staff offered another course instead: { coursePlanId, classTimingId, startDate, endDate, feePaise }.
+  offer             Json?
+  reviewedById      String?       @map("reviewed_by") @db.Uuid
+  reviewedAt        DateTime?     @map("reviewed_at")
+  reviewRemindedAt  DateTime?     @map("review_reminded_at")
+  reviewEscalatedAt DateTime?     @map("review_escalated_at")
+  /// Lead created when a high-risk health answer needs a conversation before booking.
+  leadId            String?       @map("lead_id") @db.Uuid
+  paymentOrderId    String?       @unique @map("payment_order_id") @db.Uuid
+  studentId         String?       @map("student_id") @db.Uuid
+  enrollmentId      String?       @unique @map("enrollment_id") @db.Uuid
+  consentFormId     String?       @unique @map("consent_form_id") @db.Uuid
+  confirmedAt       DateTime?     @map("confirmed_at")
+  cancelledAt       DateTime?     @map("cancelled_at")
+  createdAt         DateTime      @default(now()) @map("created_at")
+  updatedAt         DateTime      @updatedAt @map("updated_at")
+
+  account     CustomerAccount   @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  coursePlan  CoursePlan        @relation(fields: [coursePlanId], references: [id])
+  classTiming ClassTiming?      @relation(fields: [classTimingId], references: [id])
+  documents   BookingDocument[]
+
+  @@index([accountId, createdAt])
+  @@index([status, createdAt])
+  @@index([classTimingId, status])
+  @@map("bookings")
+}
+
+/// A file uploaded with a booking (certificate, doctor's note). Private: staff only.
+model BookingDocument {
+  id        String   @id @default(uuid()) @db.Uuid
+  bookingId String   @map("booking_id") @db.Uuid
+  /// CERTIFICATE | DOCTOR_NOTE
+  kind      String
+  fileKey   String   @map("file_key")
+  fileName  String?  @map("file_name")
+  mimeType  String   @map("mime_type")
+  sizeBytes Int      @map("size_bytes")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@index([bookingId])
+  @@map("booking_documents")
 }
 
 /// Key/value markers for the job runner (e.g. "daily reminders ran for 2026-10-17").

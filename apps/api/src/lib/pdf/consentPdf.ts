@@ -10,6 +10,8 @@ interface ConsentClauses {
   policies: string[];
   conduct: string[];
   final: string[];
+  /** Extra clauses for online classes (only on forms for an online booking). */
+  online?: string[];
 }
 export interface ConsentSnapshot {
   healthOptions: HealthOption[];
@@ -52,6 +54,19 @@ export interface ConsentPdfData {
   studentSignedDate?: string | null;
   guardianSignature?: SignatureImage | null;
   guardianSignedDate?: string | null;
+  // ── Online forms ──
+  /** A typed signature (full name), printed when there is no signature image. */
+  studentSignatureText?: string | null;
+  guardianSignatureText?: string | null;
+  guardianName?: string | null;
+  guardianRelation?: string | null;
+  /** Follow-up answers per health condition key. */
+  healthNotes?: Record<string, string> | null;
+  doctorClearance?: boolean | null;
+  /** Further consents the student ticked, printed verbatim. */
+  extraConsents?: string[];
+  /** e.g. "Signed online on 2026-12-01 14:32 IST · IP 1.2.3.4 · Booking BK-0001". */
+  signedOnline?: string | null;
 }
 
 const TEAL = rgb(0.05, 0.58, 0.53);
@@ -66,6 +81,7 @@ export async function generateConsentPdf(data: ConsentPdfData): Promise<Buffer> 
   const doc = await PDFDocument.create();
   const font = await doc.embedFont(StandardFonts.Helvetica);
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
+  const script = await doc.embedFont(StandardFonts.TimesRomanItalic);
   doc.setTitle(pdfSafe(font, `Consent form - ${data.studentName}`));
   doc.setCreator('Moksha Wellness Admin Panel');
 
@@ -171,6 +187,13 @@ export async function generateConsentPdf(data: ConsentPdfData): Promise<Buffer> 
     y -= 14;
   }
   if (data.healthOther) paragraph(`Other: ${data.healthOther}`, font, 9.5);
+  const labelFor = (key: string) => data.snapshot.healthOptions.find((o) => o.key === key)?.label ?? key;
+  for (const [key, note] of Object.entries(data.healthNotes ?? {})) {
+    if (note) paragraph(`${labelFor(key)}: ${note}`, font, 9.5);
+  }
+  if (data.doctorClearance != null) {
+    paragraph(`Doctor's clearance to exercise: ${data.doctorClearance ? 'Yes' : 'No'}`, font, 9.5);
+  }
 
   // ── Clause sections (wording comes verbatim from the consent template snapshot) ──
   const clauseSection = (title: string, items: string[]) => {
@@ -181,6 +204,11 @@ export async function generateConsentPdf(data: ConsentPdfData): Promise<Buffer> 
   clauseSection('3. STUDIO POLICIES & OPERATIONAL CONSENT', data.snapshot.clauses.policies);
   clauseSection('4. STUDENT CODE OF CONDUCT — I AGREE TO', data.snapshot.clauses.conduct);
   clauseSection('5. FINAL ACKNOWLEDGEMENT & CONSENT', data.snapshot.clauses.final);
+  if (data.snapshot.clauses.online?.length) clauseSection('ONLINE CLASSES', data.snapshot.clauses.online);
+  if (data.extraConsents?.length) {
+    heading('FURTHER CONSENTS');
+    for (const item of data.extraConsents) paragraph(`[x] ${item}`, font, 9.5, BLACK, 6);
+  }
 
   // ── Signatures ──
   const embed = async (sig?: SignatureImage | null): Promise<PDFImage | null> => {
@@ -192,13 +220,20 @@ export async function generateConsentPdf(data: ConsentPdfData): Promise<Buffer> 
     }
   };
 
-  const signatureRow = async (label: string, sig: SignatureImage | null | undefined, date: string | null | undefined) => {
+  const signatureRow = async (
+    label: string,
+    sig: SignatureImage | null | undefined,
+    date: string | null | undefined,
+    typed?: string | null,
+  ) => {
     const img = await embed(sig);
     ensure(70);
     const lineY = y - 44;
     if (img) {
       const scale = Math.min(170 / img.width, 42 / img.height);
       page.drawImage(img, { x: MARGIN + 4, y: lineY + 2, width: img.width * scale, height: img.height * scale });
+    } else if (typed) {
+      page.drawText(pdfSafe(script, typed), { x: MARGIN + 4, y: lineY + 6, size: 18, font: script, color: BLACK });
     }
     page.drawLine({ start: { x: MARGIN, y: lineY }, end: { x: MARGIN + 220, y: lineY }, thickness: 0.7, color: GREY });
     page.drawLine({ start: { x: MARGIN + 300, y: lineY }, end: { x: MARGIN + 440, y: lineY }, thickness: 0.7, color: GREY });
@@ -212,9 +247,14 @@ export async function generateConsentPdf(data: ConsentPdfData): Promise<Buffer> 
   ensure(100);
   text('SIGNATURES', MARGIN, 12, bold, TEAL);
   y -= 8;
-  await signatureRow(`Student signature - ${data.studentName}`, data.studentSignature, data.studentSignedDate);
-  if (data.isMinor || data.guardianSignature) {
-    await signatureRow('Parent / Guardian signature', data.guardianSignature, data.guardianSignedDate);
+  await signatureRow(`Student signature - ${data.studentName}`, data.studentSignature, data.studentSignedDate, data.studentSignatureText);
+  if (data.isMinor || data.guardianSignature || data.guardianSignatureText) {
+    const who = data.guardianName ? ` - ${data.guardianName}${data.guardianRelation ? ` (${data.guardianRelation})` : ''}` : '';
+    await signatureRow(`Parent / Guardian signature${who}`, data.guardianSignature, data.guardianSignedDate, data.guardianSignatureText);
+  }
+  if (data.signedOnline) {
+    paragraph(data.signedOnline, font, 8.5, GREY);
+    y -= 6;
   }
   await signatureRow('Trainer / Studio representative', null, null);
 

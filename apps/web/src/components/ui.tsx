@@ -186,18 +186,30 @@ export function Pagination({ page, pageSize, total, onPage }: { page: number; pa
   );
 }
 
-/** Centered dialog (wide=true for forms). Closes on Escape and backdrop click. */
+/** Open dialogs, innermost last. Escape closes only the top one, so closing a picker opened over a form keeps the form. */
+const openDialogs: object[] = [];
+
+/** Centered dialog (wide=true for forms). Closes on Escape (the top dialog only) and backdrop click. */
 export function Modal({ title, onClose, children, footer, wide }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
+  const close = useRef(onClose);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    close.current = onClose;
+  });
+  useEffect(() => {
+    const me = {};
+    openDialogs.push(me);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && openDialogs[openDialogs.length - 1] === me) close.current();
+    };
     window.addEventListener('keydown', onKey);
     const prev = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
       window.removeEventListener('keydown', onKey);
+      openDialogs.splice(openDialogs.indexOf(me), 1);
       document.body.style.overflow = prev;
     };
-  }, [onClose]);
+  }, []);
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/40 sm:items-center sm:p-4" onMouseDown={onClose}>
       <div

@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, apiError, uploadMedia } from '../../lib/api';
 import MediaPicker, { MediaLibraryDialog } from '../../components/MediaPicker';
+import { ChoiceCards } from '../../components/classes/parts';
 import { Badge, Button, Card, EmptyState, Field, Input, Loading, Modal, PageHeader, Select, Textarea, useFeedback } from '../../components/ui';
 import { StatusBadge, useCollectionActions, usePreview, useWebsiteToast, type PublishStatus } from './shared';
 
@@ -259,6 +260,7 @@ function BodyEditor({ value, onChange }: { value: string; onChange: (v: string) 
   const area = useRef<HTMLTextAreaElement>(null);
   const file = useRef<HTMLInputElement>(null);
   const [library, setLibrary] = useState(false);
+  const [video, setVideo] = useState(false);
   const [uploading, setUploading] = useState<number | null>(null);
   const { toast } = useFeedback();
 
@@ -286,6 +288,26 @@ function BodyEditor({ value, onChange }: { value: string; onChange: (v: string) 
     });
   };
   const insertImage = (url: string) => apply(`\n![`, `](${url})\n`, 'Describe the photo');
+
+  /** Put a line of its own, with a blank line around it, after the line the cursor is on. */
+  const insertBlock = (line: string) => {
+    const el = area.current;
+    const cursor = el?.selectionEnd ?? value.length;
+    const lineEnd = value.indexOf('\n', cursor);
+    const at = lineEnd === -1 ? value.length : lineEnd;
+    const before = value.slice(0, at);
+    const after = value.slice(at);
+    const lead = !before || before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n';
+    const trail = !after ? '\n' : after.startsWith('\n\n') ? '' : after.startsWith('\n') ? '\n' : '\n\n';
+    onChange(before + lead + line + trail + after);
+    requestAnimationFrame(() => {
+      el?.focus();
+      const caret = (before + lead + line + trail).length;
+      el?.setSelectionRange(caret, caret);
+    });
+  };
+  // The website shows a "photo" line whose address is a video as a click-to-play video.
+  const insertVideo = (url: string, caption: string) => insertBlock(`![${caption}](${url})`);
 
   const onFile = async (f: File | undefined) => {
     if (!f) return;
@@ -329,6 +351,9 @@ function BodyEditor({ value, onChange }: { value: string; onChange: (v: string) 
         <Button variant="subtle" className="!px-2.5 !py-1 text-xs" onClick={() => setLibrary(true)}>
           Image from library
         </Button>
+        <Button variant="subtle" className="!px-2.5 !py-1 text-xs" title="A YouTube or Vimeo video, or a short video file" onClick={() => setVideo(true)}>
+          + Video
+        </Button>
       </div>
       <textarea
         ref={area}
@@ -340,7 +365,7 @@ function BodyEditor({ value, onChange }: { value: string; onChange: (v: string) 
         placeholder={'Write your article here.\n\nLeave a blank line between paragraphs.\n\n## A section heading\n\n- a bulleted point\n- another point'}
       />
       <span className="block text-xs text-slate-400">
-        Leave a blank line between paragraphs. Use the buttons for headings, bold text, lists, links and photos — “Save &amp; preview” shows exactly how it will look.
+        Leave a blank line between paragraphs. Use the buttons for headings, bold text, lists, links, photos and videos — “Save &amp; preview” shows exactly how it will look.
       </span>
       {library && (
         <MediaLibraryDialog
@@ -352,6 +377,80 @@ function BodyEditor({ value, onChange }: { value: string; onChange: (v: string) 
           }}
         />
       )}
+      {video && (
+        <VideoDialog
+          onClose={() => setVideo(false)}
+          onAdd={(url, caption) => {
+            insertVideo(url, caption);
+            setVideo(false);
+          }}
+        />
+      )}
     </div>
+  );
+}
+
+/** YouTube and Vimeo links the website's player understands. No spaces or brackets, which would break the article line. */
+const VIDEO_LINK =
+  /^https:\/\/((www\.|m\.)?youtube\.com\/(watch\?([^\s()]*&)?v=|shorts\/|embed\/)[A-Za-z0-9_-]{6,}|youtu\.be\/[A-Za-z0-9_-]{6,}|(www\.|player\.)?vimeo\.com\/(video\/)?\d+)[^\s()]*$/;
+
+/** Choose a video for the article: a YouTube/Vimeo link (recommended) or an uploaded file. */
+function VideoDialog({ onClose, onAdd }: { onClose: () => void; onAdd: (url: string, caption: string) => void }) {
+  const [mode, setMode] = useState<'LINK' | 'UPLOAD'>('LINK');
+  const [link, setLink] = useState('');
+  const [file, setFile] = useState('');
+  const [caption, setCaption] = useState('');
+  // Same request as the video library, which also says how big an upload may be.
+  const media = useQuery({ queryKey: ['media', 'VIDEO'], queryFn: async () => (await api.get('/api/cms/media?kind=VIDEO&take=120')).data });
+  const maxMb: number = media.data?.limits?.videoMb ?? 50;
+
+  const linkOk = VIDEO_LINK.test(link.trim());
+  const url = mode === 'LINK' ? (linkOk ? link.trim() : '') : file;
+  // Square brackets and line breaks would end the caption early.
+  const cleanCaption = caption.replace(/[[\]\s]+/g, ' ').trim();
+
+  return (
+    <Modal
+      title="Add a video"
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button disabled={!url} onClick={() => onAdd(url, cleanCaption)}>
+            Add to article
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <ChoiceCards
+          value={mode}
+          onChange={setMode}
+          options={[
+            { value: 'LINK', title: 'YouTube or Vimeo link', hint: 'Recommended. Plays smoothly on slow phones and costs nothing to stream.' },
+            { value: 'UPLOAD', title: 'Upload a video file', hint: `For short clips. MP4, WebM or MOV, up to ${maxMb} MB.` },
+          ]}
+        />
+        {mode === 'LINK' ? (
+          <Field
+            label="Video link *"
+            hint="Unlisted YouTube videos work too. Nothing loads from YouTube until a visitor presses play."
+            error={link.trim() && !linkOk ? 'Paste a YouTube link such as https://www.youtube.com/watch?v=… or a Vimeo link such as https://vimeo.com/123456' : undefined}
+          >
+            <Input value={link} onChange={(e) => setLink(e.target.value)} placeholder="https://www.youtube.com/watch?v=…" autoFocus />
+          </Field>
+        ) : (
+          <div>
+            <MediaPicker kind="VIDEO" value={file} onChange={setFile} label="Video file *" />
+            <p className="mt-1 text-xs text-slate-400">For anything longer than a minute or two, YouTube is better: it adapts to slow connections and costs nothing to stream.</p>
+          </div>
+        )}
+        <Field label="Caption (optional)" hint="Shown under the video, e.g. “A 10-minute morning stretch”.">
+          <Input value={caption} maxLength={200} onChange={(e) => setCaption(e.target.value)} />
+        </Field>
+      </div>
+    </Modal>
   );
 }

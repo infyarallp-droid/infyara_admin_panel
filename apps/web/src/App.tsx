@@ -9,7 +9,7 @@ const Students = lazy(() => import('./pages/Students'));
 const StudentProfile = lazy(() => import('./pages/StudentProfile'));
 const ConsentForm = lazy(() => import('./pages/ConsentForm'));
 const ConsentTemplates = lazy(() => import('./pages/ConsentTemplates'));
-const Courses = lazy(() => import('./pages/Courses'));
+const Classes = lazy(() => import('./pages/Classes'));
 const Renewals = lazy(() => import('./pages/Renewals'));
 const Invoices = lazy(() => import('./pages/Invoices'));
 const InvoiceDetail = lazy(() => import('./pages/InvoiceDetail'));
@@ -19,6 +19,7 @@ const EmployeeDetail = lazy(() => import('./pages/EmployeeDetail'));
 const Leads = lazy(() => import('./pages/Leads'));
 const WebsiteLogins = lazy(() => import('./pages/WebsiteLogins'));
 const OnlinePayments = lazy(() => import('./pages/OnlinePayments'));
+const Bookings = lazy(() => import('./pages/Bookings'));
 const WhatsApp = lazy(() => import('./pages/WhatsApp'));
 const AuditLog = lazy(() => import('./pages/AuditLog'));
 const WebsiteContent = lazy(() => import('./pages/cms/WebsiteContent'));
@@ -29,7 +30,6 @@ const Announcements = lazy(() => import('./pages/cms/Announcements'));
 const Gallery = lazy(() => import('./pages/cms/Gallery'));
 const Blog = lazy(() => import('./pages/cms/Blog'));
 const ZoomClasses = lazy(() => import('./pages/ZoomClasses'));
-const Programmes = lazy(() => import('./pages/cms/Programmes'));
 
 const MANAGERS = ['SUPER_ADMIN', 'ADMIN', 'MANAGER'];
 
@@ -75,7 +75,10 @@ export default function App() {
             <Route index element={<Dashboard />} />
             <Route path="students" element={<Students />} />
             <Route path="students/:id" element={<StudentProfile />} />
-            <Route path="courses" element={<Courses />} />
+            <Route path="classes" element={<Classes />} />
+            {/* The old Courses and Programmes pages became the Classes page. */}
+            <Route path="courses" element={<Navigate to="/classes" replace />} />
+            <Route path="website/programmes" element={<Navigate to="/classes" replace />} />
             <Route path="invoices" element={<Invoices />} />
             <Route path="invoices/:id" element={<InvoiceDetail />} />
             <Route path="inventory" element={<Inventory />} />
@@ -88,9 +91,9 @@ export default function App() {
             <Route path="consent-templates" element={<ConsentTemplates />} />
             <Route path="website-logins" element={<RoleGate roles={[...MANAGERS, 'FRONT_DESK']}><WebsiteLogins /></RoleGate>} />
             <Route path="online-payments" element={<RoleGate roles={[...MANAGERS, 'ACCOUNTANT']}><OnlinePayments /></RoleGate>} />
+            <Route path="bookings" element={<RoleGate roles={[...MANAGERS, 'FRONT_DESK', 'TRAINER']}><Bookings /></RoleGate>} />
             <Route path="whatsapp" element={<RoleGate roles={MANAGERS}><WhatsApp /></RoleGate>} />
             <Route path="website/content" element={<RoleGate roles={MANAGERS}><WebsiteContent /></RoleGate>} />
-            <Route path="website/programmes" element={<RoleGate roles={MANAGERS}><Programmes /></RoleGate>} />
             <Route path="website/team" element={<RoleGate roles={MANAGERS}><Team /></RoleGate>} />
             <Route path="website/testimonials" element={<RoleGate roles={MANAGERS}><Testimonials /></RoleGate>} />
             <Route path="website/faqs" element={<RoleGate roles={MANAGERS}><Faqs /></RoleGate>} />

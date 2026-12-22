@@ -7,7 +7,7 @@ import type { Tx } from '../../lib/counters.js';
 // WhatsApp opt-in ledger. Rows are append-only; the newest row for a mobile is
 // its current state, so the full history (who, when, how, exact wording) is kept.
 
-export type ConsentSource = 'WEBSITE_SIGNUP' | 'ACCOUNT_SETTINGS' | 'STAFF_RECORDED' | 'INBOUND_KEYWORD';
+export type ConsentSource = 'WEBSITE_SIGNUP' | 'ACCOUNT_SETTINGS' | 'STAFF_RECORDED' | 'INBOUND_KEYWORD' | 'ONLINE_BOOKING';
 
 const key = (mobile: string) => normalizeMobile(mobile) ?? mobile.replace(/\D/g, '').slice(-10);
 

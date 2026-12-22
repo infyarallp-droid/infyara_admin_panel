@@ -550,6 +550,9 @@ cmsRouter.put(
         publicForWhom: z.string().trim().max(300).optional().or(z.literal('')),
         displayOrder: z.number().int().min(0).max(10_000),
         imageUrl: optUrl,
+        // Online booking rules (optional so older admin screens keep working).
+        requiresCertificate: z.boolean().optional(),
+        minAge: z.number().int().min(1).max(100).nullable().optional(),
       })
       .parse(req.body);
     if (input.isPublished && !input.publicSummary) throw new HttpError(400, 'Add a summary before showing this course on the website');
@@ -562,16 +565,30 @@ cmsRouter.put(
   }),
 );
 
+// Managers can sell plans online too (the router already limits it to SUPER_ADMIN, ADMIN, MANAGER).
 cmsRouter.put(
   '/plans/:planId/online',
-  requireRole('SUPER_ADMIN', 'ADMIN'),
   asyncHandler(async (req, res) => {
     const id = uuid(req.params.planId);
-    const { isOnlinePurchasable } = z.object({ isOnlinePurchasable: z.boolean() }).parse(req.body);
+    const { isOnlinePurchasable, depositRupees } = z
+      .object({
+        isOnlinePurchasable: z.boolean(),
+        /** Pay this much online to book; the balance is invoiced. null = pay in full. */
+        depositRupees: z.number().positive().max(10_000_000).nullable().optional(),
+      })
+      .parse(req.body);
     const plan = await prisma.coursePlan.findUnique({ where: { id } });
     if (!plan) throw new HttpError(404, 'Plan not found');
     if (isOnlinePurchasable && plan.pricePaise <= 0n) throw new HttpError(400, 'Set a fee for this plan before selling it online');
-    const updated = await prisma.coursePlan.update({ where: { id }, data: { isOnlinePurchasable } });
+    let depositPaise: bigint | null | undefined;
+    if (depositRupees !== undefined) {
+      depositPaise = depositRupees === null ? null : BigInt(Math.round(depositRupees * 100));
+      if (depositPaise != null && depositPaise >= plan.pricePaise) throw new HttpError(400, 'The deposit must be less than the plan fee');
+    }
+    const updated = await prisma.coursePlan.update({
+      where: { id },
+      data: { isOnlinePurchasable, ...(depositPaise !== undefined ? { depositPaise } : {}) },
+    });
     await log(req, isOnlinePurchasable ? 'PLAN_ONLINE_ON' : 'PLAN_ONLINE_OFF', 'course_plan', id);
     res.json({ ok: true, plan: updated, website: await refreshWebsite(req, 'plans') });
   }),

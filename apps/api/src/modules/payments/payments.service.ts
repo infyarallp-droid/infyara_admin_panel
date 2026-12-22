@@ -10,12 +10,49 @@ import { razorpay, verifyCheckoutSignature, type RzpPayment } from '../../lib/ra
 import { createInvoiceForEnrollment, recordPaymentTx, statusFor, totals, type PaymentModeInput } from '../billing/billing.service.js';
 import { findOverlappingEnrollment, lockStudent, overlapMessage, periodEnd } from '../enrollments/enrollments.service.js';
 import { notifyAdmission, notifyPaymentReceived } from '../messaging/messaging.service.js';
+import { applyBookingCapture } from '../bookings/bookings.service.js';
 
 const rupees = (paise: bigint) => Number(paise) / 100;
 const OPEN_ORDER_REUSE_MS = 2 * 60 * 60_000;
 const MAX_PLAN_START_DAYS = 90;
 
-function methodToMode(method?: string): PaymentModeInput {
+/** What the website is told about an order (no account or gateway internals). */
+export const presentOrder = (o: {
+  id: string;
+  gatewayOrderId: string;
+  amountPaise: bigint;
+  currency: string;
+  description: string;
+  status: string;
+  failureReason: string | null;
+  purpose: string;
+  enrollmentId: string | null;
+  bookingId?: string | null;
+  paidAt: Date | null;
+}) => ({
+  id: o.id,
+  gatewayOrderId: o.gatewayOrderId,
+  amountPaise: o.amountPaise,
+  currency: o.currency,
+  description: o.description,
+  status: o.status,
+  failureReason: o.failureReason,
+  purpose: o.purpose,
+  enrollmentId: o.enrollmentId,
+  bookingId: o.bookingId ?? null,
+  paidAt: o.paidAt,
+});
+
+/** The fields recorded on the studio Payment for a captured gateway payment. */
+export interface CapturedPaymentArgs {
+  amountRupees: number;
+  mode: PaymentModeInput;
+  referenceNo: string;
+  idempotencyKey: string;
+  notes: string;
+}
+
+export function methodToMode(method?: string | null): PaymentModeInput {
   switch (method) {
     case 'upi':
       return 'UPI';
@@ -118,6 +155,34 @@ export async function createPlanOrder(account: CustomerAccount, coursePlanId: st
   });
 }
 
+/** Pay for an online booking: the deposit or full fee fixed on the booking when payment started. */
+export async function createBookingOrder(
+  account: CustomerAccount,
+  booking: { id: string; bookingNo: string; amountDuePaise: bigint | null; coursePlanId: string; startDate: Date; description: string },
+) {
+  const amount = booking.amountDuePaise;
+  if (amount == null || amount <= 0n) throw new HttpError(409, 'This booking has no amount to pay');
+  const open = await reuseOpenOrder({ accountId: account.id, purpose: 'BOOKING', bookingId: booking.id }, amount);
+  if (open) return open;
+  const rzp = await razorpay.createOrder({
+    amountPaise: amount,
+    receipt: booking.bookingNo,
+    notes: { purpose: 'BOOKING', bookingNo: booking.bookingNo, accountId: account.id },
+  });
+  return prisma.paymentOrder.create({
+    data: {
+      gatewayOrderId: rzp.id,
+      accountId: account.id,
+      purpose: 'BOOKING',
+      bookingId: booking.id,
+      coursePlanId: booking.coursePlanId,
+      planStartDate: booking.startDate,
+      amountPaise: amount,
+      description: booking.description.slice(0, 250),
+    },
+  });
+}
+
 // ───────────────────────── Applying a captured payment ─────────────────────────
 
 interface ApplyOutcome {
@@ -174,13 +239,13 @@ export async function applyCapturedPayment(orderId: string, p: RzpPayment): Prom
       const order = await tx.paymentOrder.findUniqueOrThrow({ where: { id: orderId }, include: { account: true } });
       await upsertGatewayPayment(tx, order.id, p);
 
-      if (order.paymentId || order.status === 'NEEDS_REVIEW') return { order }; // already handled
+      if (order.paymentId || ['NEEDS_REVIEW', 'ON_HOLD', 'REFUNDED'].includes(order.status)) return { order }; // already handled
       if (p.status !== 'captured') return { order };
       if (BigInt(p.amount) !== order.amountPaise || p.currency !== 'INR') {
         return needsReview(tx, order, `amount received (${p.amount} paise ${p.currency}) differs from the order amount (${order.amountPaise} paise)`);
       }
 
-      const common = {
+      const common: CapturedPaymentArgs = {
         amountRupees: rupees(order.amountPaise),
         mode: methodToMode(p.method),
         referenceNo: `Razorpay ${p.id}`,
@@ -305,6 +370,11 @@ export async function applyCapturedPayment(orderId: string, p: RzpPayment): Prom
           },
         };
       }
+      if (order.purpose === 'BOOKING' && order.bookingId) {
+        const outcome = await applyBookingCapture(tx, order, common);
+        if (outcome.kind === 'review') return needsReview(tx, order, outcome.reason);
+        return { order: outcome.order, after: outcome.after };
+      }
       return needsReview(tx, order, 'order has no invoice or plan to apply the payment to');
     },
     { timeout: 20_000 },
@@ -389,7 +459,7 @@ export async function reconcileOpenOrders(limit = 20) {
       const done = items.find((p) => p.status === 'captured' || p.status === 'authorized');
       if (done) {
         const after = await processGatewayPayment(order, done);
-        if (after.status === 'PAID') summary.paid++;
+        if (after.status === 'PAID' || after.status === 'ON_HOLD') summary.paid++;
       } else if (order.createdAt < new Date(Date.now() - 86_400_000)) {
         await prisma.paymentOrder.updateMany({ where: { id: order.id, status: { in: ['CREATED', 'ATTEMPTED', 'FAILED'] } }, data: { status: 'EXPIRED' } });
         summary.expired++;
@@ -436,8 +506,8 @@ export async function applyRefund(refundId: string) {
   });
 }
 
-/** Refund (part of) a captured online payment through Razorpay. */
-export async function initiateRefund(args: { gatewayPaymentId: string; amountPaise: bigint; reason: string; userId: string }) {
+/** Refund (part of) a captured online payment through Razorpay. userId is null when the student cancelled. */
+export async function initiateRefund(args: { gatewayPaymentId: string; amountPaise: bigint; reason: string; userId: string | null }) {
   const gp = await prisma.gatewayPayment.findUnique({ where: { id: args.gatewayPaymentId }, include: { refunds: true } });
   if (!gp) throw new HttpError(404, 'Payment not found');
   if (gp.status !== 'captured' && gp.status !== 'refunded') throw new HttpError(409, 'Only captured payments can be refunded');

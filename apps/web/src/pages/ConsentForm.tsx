@@ -222,33 +222,38 @@ export default function ConsentForm() {
         />
       </Card>
 
-      {/* Sections 2–5 acknowledgements */}
-      {(
-        [
-          ['safety', '2. Consent, Safety & Personal Responsibility', clauses.safety],
-          ['policies', '3. Studio Policies & Operational Consent', clauses.policies],
-          ['conduct', '4. Student Code of Conduct', clauses.conduct],
-          ['final', '5. Final Acknowledgement & Consent', clauses.final],
-        ] as const
-      ).map(([key, title, items]) => (
-        <Card key={key}>
-          <h3 className="mb-2 font-semibold">{title}</h3>
-          <ul className="mb-3 list-disc space-y-1 pl-5 text-sm text-slate-600">
-            {items.map((c: string, i: number) => (
-              <li key={i}>{c}</li>
-            ))}
-          </ul>
-          <label className="flex items-center gap-2 text-sm font-medium">
-            <input
-              type="checkbox"
-              disabled={finalized}
-              checked={acks[key]}
-              onChange={(e) => setAcks((a) => ({ ...a, [key]: e.target.checked }))}
-            />
-            I have read and agree to the above.
-          </label>
-        </Card>
-      ))}
+      {/* Sections 2–5: the wording to read, then one tick that agrees to all of it */}
+      <Card>
+        {(
+          [
+            ['safety', '2. Consent, Safety & Personal Responsibility', clauses.safety],
+            ['policies', '3. Studio Policies & Operational Consent', clauses.policies],
+            ['conduct', '4. Student Code of Conduct', clauses.conduct],
+            ['final', '5. Final Acknowledgement & Consent', clauses.final],
+          ] as const
+        ).map(([key, title, items]) => (
+          <div key={key} className="mb-4">
+            <h3 className="mb-2 font-semibold">{title}</h3>
+            <ul className="list-disc space-y-1 pl-5 text-sm text-slate-600">
+              {items.map((c: string, i: number) => (
+                <li key={i}>{c}</li>
+              ))}
+            </ul>
+          </div>
+        ))}
+        <label className="flex items-center gap-2 border-t border-slate-100 pt-4 text-sm font-medium">
+          <input
+            type="checkbox"
+            disabled={finalized}
+            checked={acks.safety && acks.policies && acks.conduct && acks.final}
+            onChange={(e) => {
+              const v = e.target.checked;
+              setAcks({ safety: v, policies: v, conduct: v, final: v });
+            }}
+          />
+          I have read and agree to sections 2 to 5 above.
+        </label>
+      </Card>
 
       {/* Signatures */}
       <Card>

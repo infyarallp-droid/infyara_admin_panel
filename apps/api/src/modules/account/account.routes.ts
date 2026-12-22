@@ -15,7 +15,7 @@ import { enrollInclude, presentEnrollment } from '../enrollments/enrollments.ser
 import { currentConsent, recordConsent } from '../messaging/consent.service.js';
 import { presentAccount } from '../customer-auth/customerAuth.service.js';
 import { zoomClassesForStudent } from '../zoom/zoom.service.js';
-import { createInvoiceOrder, createPlanOrder, markAttempted, verifyCheckout } from '../payments/payments.service.js';
+import { createInvoiceOrder, createPlanOrder, markAttempted, presentOrder, verifyCheckout } from '../payments/payments.service.js';
 
 // Student self-service, called by the website's server on behalf of a signed-in visitor.
 // Every query is scoped to req.customer — ids in the request are only ever looked up
@@ -284,19 +284,6 @@ accountRouter.get(
     });
   }),
 );
-
-const presentOrder = (o: { id: string; gatewayOrderId: string; amountPaise: bigint; currency: string; description: string; status: string; failureReason: string | null; purpose: string; enrollmentId: string | null; paidAt: Date | null }) => ({
-  id: o.id,
-  gatewayOrderId: o.gatewayOrderId,
-  amountPaise: o.amountPaise,
-  currency: o.currency,
-  description: o.description,
-  status: o.status,
-  failureReason: o.failureReason,
-  purpose: o.purpose,
-  enrollmentId: o.enrollmentId,
-  paidAt: o.paidAt,
-});
 
 // POST /api/account/payments/order — { invoiceId } or { coursePlanId, startDate }. The amount is decided here.
 accountRouter.post(

@@ -104,9 +104,9 @@ export default function EnrollDrawer({
 
           {course && !course.plans.length && (
             <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800">
-              This course has no plan, duration or fee set up yet, so it cannot take enrolments.{' '}
-              <Link to="/courses" className="underline">
-                Add a plan under Courses
+              This class has no price yet, so nobody can join it.{' '}
+              <Link to="/classes" className="underline">
+                Add a price on the Classes page
               </Link>{' '}
               first.
             </p>

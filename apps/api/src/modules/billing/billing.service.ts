@@ -159,6 +159,8 @@ export async function createInvoiceForEnrollment(
   type: 'ENROLLMENT' | 'RENEWAL',
   createdById?: string,
   notes?: string,
+  /** YYYY-MM-DD the balance is due (e.g. a deposit booking's balance before the start date). */
+  dueDate?: string | null,
 ) {
   const enr = await tx.enrollment.findUnique({
     where: { id: enrollmentId },
@@ -181,6 +183,7 @@ export async function createInvoiceForEnrollment(
     ],
     notes,
     createdById,
+    dueDate,
   });
 }
 

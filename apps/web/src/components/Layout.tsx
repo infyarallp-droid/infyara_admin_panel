@@ -32,6 +32,7 @@ const ICONS: Record<string, string> = {
   layers: 'm12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5',
   shield: 'M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6l-8-3Z',
   consent: 'M9 12l2 2 4-4M7 3h10v18H7z',
+  calendar: 'M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6Zm0 4h16M8 2v4m8-4v4m-8 9 2.5 2.5L16 12',
 };
 
 function Icon({ name }: { name: string }) {
@@ -56,11 +57,12 @@ const NAV: { group: string; items: NavItem[] }[] = [
     items: [
       { to: '/', label: 'Dashboard', icon: 'dashboard', end: true },
       { to: '/students', label: 'Students', icon: 'students' },
-      { to: '/courses', label: 'Courses', icon: 'courses' },
+      { to: '/classes', label: 'Classes', icon: 'courses' },
       { to: '/zoom-classes', label: 'Zoom Classes', icon: 'video', roles: ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'FRONT_DESK', 'TRAINER'] },
       { to: '/renewals', label: 'Renewals Due', icon: 'renew' },
+      { to: '/bookings', label: 'Bookings', icon: 'calendar', roles: ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'FRONT_DESK', 'TRAINER'] },
       { to: '/leads', label: 'Leads', icon: 'inbox' },
-      { to: '/consent-templates', label: 'Consent Templates', icon: 'consent' },
+      { to: '/consent-templates', label: 'Sign-up form', icon: 'consent' },
     ],
   },
   {
@@ -83,7 +85,6 @@ const NAV: { group: string; items: NavItem[] }[] = [
     group: 'Website',
     items: [
       { to: '/website/content', label: 'Page Content', icon: 'globe', roles: MANAGERS },
-      { to: '/website/programmes', label: 'Programmes', icon: 'layers', roles: MANAGERS },
       { to: '/website/team', label: 'Team', icon: 'team', roles: MANAGERS },
       { to: '/website/testimonials', label: 'Testimonials', icon: 'star', roles: MANAGERS },
       { to: '/website/faqs', label: 'FAQs', icon: 'help', roles: MANAGERS },
