@@ -303,7 +303,7 @@ export const passwordSchema = z
 
 /** Wording shown next to the WhatsApp opt-in checkbox; stored with every consent record. */
 export const WHATSAPP_CONSENT_TEXT =
-  'I agree to receive class reminders, payment updates and studio announcements from Moksha Wellness on WhatsApp. I can opt out at any time by replying STOP or from my account settings.';
+  'I agree to receive my booking confirmation, class reminders, payment updates and studio announcements from Moksha Wellness on WhatsApp. I can opt out at any time by replying STOP or from my account settings.';
 
 /** Emails are compared and stored lower-case. */
 const emailField = z
@@ -811,7 +811,9 @@ export const MESSAGE_PLACEHOLDERS = [
   { token: '{name}', label: 'Student name' },
   { token: '{first_name}', label: 'First name' },
   { token: '{course}', label: 'Course and plan' },
-  { token: '{start_date}', label: 'Enrolment start date' },
+  { token: '{class_time}', label: 'Class days and time, e.g. "Mon, Wed, Fri · 7–8 am"' },
+  { token: '{where}', label: 'Where: the studio address, or "Online — the Zoom link is in your account"' },
+  { token: '{start_date}', label: 'Enrolment start date, e.g. "Mon, 5 Jan 2027"' },
   { token: '{end_date}', label: 'Enrolment end date' },
   { token: '{invoice_no}', label: 'Invoice number' },
   { token: '{amount}', label: 'Amount (payment or invoice total)' },

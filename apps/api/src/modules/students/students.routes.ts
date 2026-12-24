@@ -10,6 +10,7 @@ import { requireAuth, requireRole } from '../../middleware/auth.js';
 import { invoiceSummarySelect, presentEnrollment } from '../enrollments/enrollments.service.js';
 import { studentImportRouter } from './students.import.routes.js';
 import { recordConsent } from '../messaging/consent.service.js';
+import { canSeeHealth, healthSummaries } from '../consent/health.js';
 
 export const studentsRouter = Router();
 studentsRouter.use(requireAuth);
@@ -188,6 +189,8 @@ studentsRouter.get(
         statusReason: computed.reason,
         statusManual: computed.manual,
         statusEffectiveDate: computed.effectiveDate,
+        // What they told us about their health on their latest signed form (not shown to accountants).
+        health: canSeeHealth(req.user?.role) ? ((await healthSummaries([student.id])).get(student.id) ?? null) : undefined,
       },
     });
   }),

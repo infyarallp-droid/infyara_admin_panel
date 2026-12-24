@@ -1,5 +1,5 @@
 import { Prisma, type MessageLog, type ReminderRule, type WhatsAppTemplate } from '@prisma/client';
-import { fillPlaceholders, type ReminderTrigger } from '@moksha/shared';
+import { contentBlockSchema, fillPlaceholders, type ReminderTrigger } from '@moksha/shared';
 import { prisma } from '../../lib/prisma.js';
 import { env } from '../../lib/env.js';
 import { addDaysISO, dateOnly, today, toISODate } from '../../lib/dates.js';
@@ -13,11 +13,46 @@ import { sendLoggedTemplate, type SendOutcome } from './messaging.service.js';
 
 const money = (paise: bigint | number) => (Number(paise) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 });
 
+/** "Tue, 5 Jan 2027": dates in messages read naturally. Stored dates are UTC midnights. */
+export const messageDate = (d: Date) => d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+
+export const ONLINE_WHERE = 'Online — the Zoom link is in your Moksha Wellness account';
+/** WhatsApp refuses empty template values, so every placeholder has a sensible fallback. */
+const NO_CLASS_TIME = 'as arranged with the studio';
+
+/** The studio address from Website → Contact details (published), for {where}. */
+async function studioWhere(): Promise<string> {
+  const row = await prisma.contentBlock.findUnique({ where: { key: 'site.settings' } });
+  const parsed = row?.published ? contentBlockSchema('site.settings')?.safeParse(row.published) : null;
+  const address = parsed?.success ? ((parsed.data as { address?: string[] }).address ?? []).filter(Boolean) : [];
+  return address.length ? `Moksha Wellness, ${address.join(', ')}` : 'the Moksha Wellness studio';
+}
+
+type WhereEnrollment = { id: string; coursePlan: { course: { deliveryMode: string | null } } };
+/** Where each enrolment's classes happen: online courses and online bookings get the Zoom note, the rest the studio. */
+export async function whereFor(enrollments: WhereEnrollment[]): Promise<Map<string, string>> {
+  if (!enrollments.length) return new Map();
+  const hybrid = enrollments.filter((e) => e.coursePlan.course.deliveryMode === 'HYBRID').map((e) => e.id);
+  const onlineBookings = hybrid.length
+    ? await prisma.booking.findMany({ where: { enrollmentId: { in: hybrid }, mode: 'ONLINE' }, select: { enrollmentId: true } })
+    : [];
+  const online = new Set(onlineBookings.map((b) => b.enrollmentId));
+  const studio = await studioWhere();
+  return new Map(enrollments.map((e) => [e.id, e.coursePlan.course.deliveryMode === 'ONLINE' || online.has(e.id) ? ONLINE_WHERE : studio]));
+}
+
 export interface PlaceholderContext {
   student: { fullName: string };
-  enrollment?: { startDate: Date; endDate: Date; coursePlan: { title: string; course: { name: string } } } | null;
+  enrollment?: {
+    startDate: Date;
+    endDate: Date;
+    classTiming?: { label: string } | null;
+    coursePlan: { title: string; course: { name: string } };
+  } | null;
   invoice?: { invoiceNo: string; totalPaise: bigint; amountPaidPaise: bigint; dueDate: Date | null } | null;
   amountPaise?: bigint | null;
+  /** Where the class happens (see whereFor). */
+  where?: string | null;
 }
 
 export function placeholderValues(ctx: PlaceholderContext): Record<string, string> {
@@ -27,31 +62,45 @@ export function placeholderValues(ctx: PlaceholderContext): Record<string, strin
   };
   if (ctx.enrollment) {
     v.course = `${ctx.enrollment.coursePlan.course.name} (${ctx.enrollment.coursePlan.title})`;
-    v.start_date = toISODate(ctx.enrollment.startDate);
-    v.end_date = toISODate(ctx.enrollment.endDate);
+    v.class_time = ctx.enrollment.classTiming?.label || NO_CLASS_TIME;
+    v.start_date = messageDate(ctx.enrollment.startDate);
+    v.end_date = messageDate(ctx.enrollment.endDate);
+    v.where = ctx.where || 'the Moksha Wellness studio';
   }
   if (ctx.invoice) {
     v.invoice_no = ctx.invoice.invoiceNo;
     v.balance = money(ctx.invoice.totalPaise - ctx.invoice.amountPaidPaise);
     v.amount = money(ctx.invoice.totalPaise);
-    v.due_date = ctx.invoice.dueDate ? toISODate(ctx.invoice.dueDate) : '';
+    v.due_date = ctx.invoice.dueDate ? messageDate(ctx.invoice.dueDate) : '';
   }
   if (ctx.amountPaise != null) v.amount = money(ctx.amountPaise);
   return v;
 }
 
-/** Placeholders for a student's current situation (latest enrolment, oldest unpaid invoice). */
-export async function studentPlaceholderValues(studentId: string) {
+/**
+ * Placeholders for a student's current situation (latest enrolment, oldest unpaid invoice).
+ * With `courseId` (a reminder sent from a class's student list) the enrolment is the one in that
+ * class, and its own unpaid invoice comes first. Only used for messages staff send by hand.
+ */
+export async function studentPlaceholderValues(studentId: string, opts: { courseId?: string } = {}) {
   const student = await prisma.student.findUniqueOrThrow({ where: { id: studentId } });
-  const [enrollment, invoice] = await Promise.all([
+  const [enrollment, oldestUnpaid] = await Promise.all([
     prisma.enrollment.findFirst({
-      where: { studentId, status: 'ACTIVE' },
-      include: { coursePlan: { include: { course: true } } },
+      where: { studentId, status: 'ACTIVE', ...(opts.courseId && { coursePlan: { courseId: opts.courseId } }) },
+      include: { coursePlan: { include: { course: true } }, classTiming: true },
       orderBy: { endDate: 'desc' },
     }),
     prisma.invoice.findFirst({ where: { studentId, status: { in: ['UNPAID', 'PARTIAL'] } }, orderBy: { createdAt: 'asc' } }),
   ]);
-  return { student, values: placeholderValues({ student, enrollment, invoice }) };
+  const invoice =
+    (opts.courseId && enrollment
+      ? await prisma.invoice.findFirst({ where: { enrollmentId: enrollment.id, status: { in: ['UNPAID', 'PARTIAL'] } }, orderBy: { createdAt: 'asc' } })
+      : null) ?? oldestUnpaid;
+  const where = enrollment ? (await whereFor([enrollment])).get(enrollment.id) : null;
+  const values = placeholderValues({ student, enrollment, invoice, where });
+  // Desk invoices often have no due date: a reminder sent by hand means "it's due now".
+  if (invoice && !values.due_date) values.due_date = messageDate(dateOnly(today()));
+  return { student, values, enrollment };
 }
 
 type RuleWithTemplate = ReminderRule & { template: WhatsAppTemplate };
@@ -163,18 +212,22 @@ export async function evaluateTimeRules(): Promise<{ rules: number; queued: numb
       const enrollments = await prisma.enrollment.findMany({
         where: {
           status: 'ACTIVE',
-          ...(field === 'endDate' ? { endDate: range, renewal: { is: null } } : { startDate: range }),
+          ...(field === 'endDate'
+            ? { endDate: range, renewal: { is: null } }
+            : // Someone who enrolled in the last 12 hours has just had their confirmation: no reminder on top.
+              { startDate: range, createdAt: { lt: new Date(Date.now() - 12 * 3_600_000) } }),
           student: { status: 'ACTIVE' },
         },
-        include: { student: true, coursePlan: { include: { course: true } } },
+        include: { student: true, coursePlan: { include: { course: true } }, classTiming: true },
       });
+      const where = await whereFor(enrollments);
       for (const e of enrollments) {
         const date = toISODate(field === 'endDate' ? e.endDate : e.startDate);
         const log = await enqueueMessage({
           dedupeKey: `rule:${rule.id}:${e.id}:${date}`,
           event: 'RULE',
           template: rule.template,
-          params: fillPlaceholders(params, placeholderValues({ student: e.student, enrollment: e })),
+          params: fillPlaceholders(params, placeholderValues({ student: e.student, enrollment: e, where: where.get(e.id) })),
           studentId: e.studentId,
           enrollmentId: e.id,
           mobile: e.student.mobile,

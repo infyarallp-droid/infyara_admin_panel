@@ -20,8 +20,10 @@ const STATUS: Record<string, { label: string; tone: Tone }> = {
 };
 const REASON: Record<string, string> = { CERTIFICATE: 'Certificate', HEALTH: 'Health' };
 const MANAGERS = ['SUPER_ADMIN', 'ADMIN', 'MANAGER'];
+/** Where an unfinished booking stopped, in the words of the website's steps. */
+const STOPPED_AT: Record<string, string> = { DETAILS: 'Their details', HEALTH: 'Health questions', TRAINING: 'Practice questions', SIGN: 'Agree & sign', PAY: 'Payment' };
 
-type TabValue = 'REVIEW' | 'CONFIRMED' | 'PAYMENT_PENDING' | 'DECLINED' | 'CANCELLED' | '';
+type TabValue = 'REVIEW' | 'CONFIRMED' | 'PAYMENT_PENDING' | 'UNFINISHED' | 'DECLINED' | 'CANCELLED' | '';
 
 export default function Bookings() {
   const [tab, setTab] = useState<TabValue>('CONFIRMED');
@@ -31,6 +33,7 @@ export default function Bookings() {
   const params = new URLSearchParams({ page: String(page), ...(tab && { status: tab }), ...(q && { q }) });
   const { data, isLoading } = useQuery({ queryKey: ['bookings', params.toString()], queryFn: async () => (await api.get(`/api/bookings?${params}`)).data });
   const counts = data?.counts ?? {};
+  const unfinished = tab === 'UNFINISHED';
 
   return (
     <div className="space-y-6">
@@ -45,19 +48,26 @@ export default function Bookings() {
           ...(counts.UNDER_REVIEW || tab === 'REVIEW' ? [{ value: 'REVIEW' as const, label: 'Needs your OK', count: counts.UNDER_REVIEW ?? 0 }] : []),
           { value: 'CONFIRMED', label: 'Confirmed', count: counts.CONFIRMED ?? 0 },
           { value: 'PAYMENT_PENDING', label: 'Paying now' },
+          { value: 'UNFINISHED', label: "Didn't finish", count: counts.UNFINISHED ?? 0 },
           { value: 'DECLINED', label: 'Said no' },
           { value: 'CANCELLED', label: 'Cancelled' },
           { value: '', label: 'All' },
         ]}
       />
       <Card>
-        <div className="mb-4">
+        {unfinished && (
+          <Callout tone="blue" title="Started a booking but didn't pay">
+            The last 30 days, most recent first. These students chose a class and signed up, so a quick call often helps — they may have a question, or a problem paying. Rows marked{' '}
+            <strong>Booked since</strong> have already booked that class, so there is no need to call.
+          </Callout>
+        )}
+        <div className={`mb-4 ${unfinished ? 'mt-4' : ''}`}>
           <Input placeholder="Search booking number, name, mobile or course" value={q} onChange={(e) => (setQ(e.target.value), setPage(1))} />
         </div>
         {isLoading ? (
           <Loading />
         ) : !data?.bookings?.length ? (
-          <EmptyState title={tab === 'REVIEW' ? 'Nothing needs your OK' : 'No bookings here'}>
+          <EmptyState title={tab === 'REVIEW' ? 'Nothing needs your OK' : unfinished ? 'Everyone who started a booking finished it' : 'No bookings here'}>
             {tab === 'REVIEW' ? 'Bookings that need your OK appear here, oldest first.' : undefined}
           </EmptyState>
         ) : (
@@ -70,8 +80,17 @@ export default function Bookings() {
                     <th className="py-2 font-medium">Student</th>
                     <th className="py-2 font-medium">Class</th>
                     <th className="py-2 font-medium">Starts</th>
-                    <th className="py-2 text-right font-medium">Paid</th>
-                    <th className="px-5 py-2 font-medium">Status</th>
+                    {unfinished ? (
+                      <>
+                        <th className="py-2 font-medium">Stopped at</th>
+                        <th className="px-5 py-2 font-medium">Last active</th>
+                      </>
+                    ) : (
+                      <>
+                        <th className="py-2 text-right font-medium">Paid</th>
+                        <th className="px-5 py-2 font-medium">Status</th>
+                      </>
+                    )}
                   </tr>
                 </thead>
                 <tbody>
@@ -82,7 +101,13 @@ export default function Bookings() {
                         <td className="px-5 py-2.5 font-mono text-xs">{b.bookingNo}</td>
                         <td className="py-2.5">
                           <div className="font-medium">{b.account.fullName}</div>
-                          <div className="font-mono text-xs text-slate-400">{b.account.mobile}</div>
+                          {unfinished ? (
+                            <a href={`tel:${b.account.mobile}`} onClick={(e) => e.stopPropagation()} className="font-mono text-xs text-brand hover:underline">
+                              {b.account.mobile}
+                            </a>
+                          ) : (
+                            <div className="font-mono text-xs text-slate-400">{b.account.mobile}</div>
+                          )}
                         </td>
                         <td className="py-2.5">
                           <div>{b.course}</div>
@@ -93,26 +118,43 @@ export default function Bookings() {
                           </div>
                         </td>
                         <td className="py-2.5">{fmtDate(b.startDate)}</td>
-                        <td className="py-2.5 text-right">
-                          {b.amountDuePaise ? inr(b.amountDuePaise) : '—'}
-                          {b.isDeposit && <div className="text-xs text-slate-400">deposit</div>}
-                        </td>
-                        <td className="px-5 py-2.5">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <Badge tone={STATUS[b.status]?.tone}>{STATUS[b.status]?.label ?? b.status}</Badge>
-                            {b.status === 'UNDER_REVIEW' &&
-                              b.reviewReasons.map((r: string) => (
-                                <Badge key={r} tone="blue">
-                                  {REASON[r] ?? r}
-                                </Badge>
-                              ))}
-                            {b.status === 'UNDER_REVIEW' && b.repliedAt && <Badge tone="green">Replied</Badge>}
-                            {b.status === 'UNDER_REVIEW' && b.hasOffer && <Badge>Offer sent</Badge>}
-                          </div>
-                          {b.status === 'UNDER_REVIEW' && b.reviewStartedAt && (
-                            <div className={`mt-0.5 text-xs ${waitingHours >= 48 ? 'font-medium text-red-600' : 'text-slate-400'}`}>waiting {timeAgo(b.reviewStartedAt).replace(' ago', '')}</div>
-                          )}
-                        </td>
+                        {unfinished ? (
+                          <>
+                            <td className="py-2.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span>{STOPPED_AT[b.stoppedAt] ?? '—'}</span>
+                                {b.bookedSince && <Badge tone="green">Booked since</Badge>}
+                              </div>
+                            </td>
+                            <td className="px-5 py-2.5">
+                              <div>{timeAgo(b.updatedAt)}</div>
+                              {b.status === 'EXPIRED' && <div className="text-xs text-slate-400">no longer open</div>}
+                            </td>
+                          </>
+                        ) : (
+                          <>
+                            <td className="py-2.5 text-right">
+                              {b.amountDuePaise ? inr(b.amountDuePaise) : '—'}
+                              {b.isDeposit && <div className="text-xs text-slate-400">deposit</div>}
+                            </td>
+                            <td className="px-5 py-2.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <Badge tone={STATUS[b.status]?.tone}>{STATUS[b.status]?.label ?? b.status}</Badge>
+                                {b.status === 'UNDER_REVIEW' &&
+                                  b.reviewReasons.map((r: string) => (
+                                    <Badge key={r} tone="blue">
+                                      {REASON[r] ?? r}
+                                    </Badge>
+                                  ))}
+                                {b.status === 'UNDER_REVIEW' && b.repliedAt && <Badge tone="green">Replied</Badge>}
+                                {b.status === 'UNDER_REVIEW' && b.hasOffer && <Badge>Offer sent</Badge>}
+                              </div>
+                              {b.status === 'UNDER_REVIEW' && b.reviewStartedAt && (
+                                <div className={`mt-0.5 text-xs ${waitingHours >= 48 ? 'font-medium text-red-600' : 'text-slate-400'}`}>waiting {timeAgo(b.reviewStartedAt).replace(' ago', '')}</div>
+                              )}
+                            </td>
+                          </>
+                        )}
                       </tr>
                     );
                   })}
@@ -229,7 +271,10 @@ function BookingDetail({ id, onClose }: { id: string; onClose: () => void }) {
             <Section title="Messages">
               {b.studentMessage && (
                 <p className="rounded-xl bg-slate-50 px-3 py-2">
-                  <span className="text-xs text-slate-500">To the student{b.infoRequestedAt ? ` · ${fmtDateTime(b.infoRequestedAt)}` : ''}:</span>
+                  <span className="text-xs text-slate-500">
+                    To the student
+                    {b.infoRequestedAt ? ` · ${fmtDateTime(b.infoRequestedAt)}` : ''}:
+                  </span>
                   <br />
                   {b.studentMessage}
                 </p>

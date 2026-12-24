@@ -1,11 +1,12 @@
 // Online bookings end to end: plan + batch → details → health → agreements → signature →
 // payment → confirmed (or held for staff review). Real Express app + real PostgreSQL;
 // Razorpay is the local mock from setup.ts.
-import { razorpayMock, TEST_CRON_SECRET, TEST_RZP_SECRET, TEST_SERVICE_KEY } from './setup.js';
+import { razorpayMock, TEST_CRON_SECRET, TEST_RZP_SECRET, TEST_SERVICE_KEY, whatsappMock } from './setup.js';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { before, describe, it } from 'node:test';
 import { addDaysISO } from '@moksha/shared';
+import { CONTENT_DEFAULTS } from '../src/modules/cms/defaults.js';
 import { call, createStudent, day, nextMobile, prisma, resetDatabase, TODAY, tokenFor } from './helpers.js';
 
 let admin: string;
@@ -360,10 +361,71 @@ describe('Booking a regular class', () => {
     assert.equal(form.healthReview, 'PENDING');
     assert.ok(await eventually(() => prisma.notification.findFirst({ where: { type: 'CONSENT_PENDING', entityId: form.id } })));
 
+    // The instructor sees it where they look before class: the class's student list, health notes first.
+    const { courseId } = await prisma.coursePlan.findUniqueOrThrow({ where: { id: ids.studioPlan } });
+    const fit = await signup('Aarav Fit');
+    const fitId = await start(fit.token, { coursePlanId: ids.studioPlan, classTimingId: ids.daily, startDate: day(2) });
+    await fill(fit.token, fitId);
+    assert.equal((await sign(fit.token, fitId)).status, 200);
+    await pay(fit.token, fitId);
+    const accountant = await tokenFor('ACCOUNTANT');
+    assert.equal((await call('GET', `/api/classes/${courseId}/students`, { token: accountant })).status, 403, 'health notes are not for accountants');
+    const roster = await call('GET', `/api/classes/${courseId}/students`, { token: trainer });
+    assert.equal(roster.status, 200, JSON.stringify(roster.body));
+    assert.ok(roster.body.withHealthNotes >= 1);
+    const daily = roster.body.groups.find((g: any) => g.timeId === ids.daily);
+    assert.equal(daily.name, 'Daily 6 PM');
+    const names = daily.students.map((r: any) => r.student.fullName);
+    assert.ok(names.indexOf('Meena Iyer') < names.indexOf('Aarav Fit'), `health notes come first: ${names.join(', ')}`);
+    const meena = daily.students.find((r: any) => r.student.fullName === 'Meena Iyer');
+    assert.equal(meena.isNew, true);
+    assert.deepEqual(meena.health.conditions, [{ key: 'heart', label: 'Heart/cardiovascular condition', note: 'Stent 2022' }]);
+    assert.equal(meena.health.doctorClearance, false);
+    assert.equal(meena.health.review, 'PENDING');
+    const aarav = daily.students.find((r: any) => r.student.fullName === 'Aarav Fit');
+    assert.deepEqual(aarav.health.conditions, [], '"fit" is not a condition');
+
+    // ...and on the student's page, for everyone but accountants.
+    const profile = await call('GET', `/api/students/${form.studentId}`, { token: frontDesk });
+    assert.equal(profile.body.student.health.formId, form.id);
+    assert.equal((await call('GET', `/api/students/${form.studentId}`, { token: accountant })).body.student.health, undefined);
+
     assert.equal((await call('POST', `/api/consent/forms/${form.id}/health-review`, { token: frontDesk, body: { status: 'CLEARED' } })).status, 403);
     const cleared = await call('POST', `/api/consent/forms/${form.id}/health-review`, { token: trainer, body: { status: 'CLEARED', note: 'Gentle modifications' } });
     assert.equal(cleared.status, 200);
     assert.equal(cleared.body.form.healthReview, 'CLEARED');
+    const read = (await call('GET', `/api/students/${form.studentId}`, { token: trainer })).body.student.health;
+    assert.equal(read.review, 'CLEARED');
+    assert.equal(read.reviewNote, 'Gentle modifications');
+    assert.equal(read.reviewedBy, 'Test TRAINER');
+  });
+
+  it('lists bookings started but not paid, with the step they stopped at, for the front desk to call', async () => {
+    const web = await signup('Unfinished Student');
+    const id = await start(web.token, { coursePlanId: ids.studioPlan, classTimingId: ids.daily, startDate: day(3) });
+    await site('PATCH', `/api/account/bookings/${id}`, { session: web.token, body: { details: DETAILS } });
+    const list = await call('GET', `/api/bookings?status=UNFINISHED&q=${encodeURIComponent('Unfinished Student')}`, { token: frontDesk });
+    assert.equal(list.status, 200, JSON.stringify(list.body));
+    const row = list.body.bookings.find((r: any) => r.id === id);
+    assert.ok(row, 'the draft is listed');
+    assert.equal(row.stoppedAt, 'HEALTH');
+    assert.equal(row.bookedSince, false);
+    assert.equal(row.account.mobile, web.mobile);
+    assert.ok(list.body.counts.UNFINISHED >= 1);
+    const all = await call('GET', `/api/bookings?q=${encodeURIComponent('Unfinished Student')}`, { token: frontDesk });
+    assert.ok(!all.body.bookings.some((r: any) => r.id === id), '"All" still leaves unfinished bookings out');
+
+    // An expired attempt is still listed, marked once the student has booked that class after all.
+    await prisma.booking.update({ where: { id }, data: { status: 'EXPIRED' } });
+    const again = await start(web.token, { coursePlanId: ids.studioPlan, classTimingId: ids.daily, startDate: day(3) });
+    assert.notEqual(again, id);
+    await fill(web.token, again);
+    assert.equal((await sign(web.token, again)).status, 200);
+    await pay(web.token, again);
+    const after = await call('GET', `/api/bookings?status=UNFINISHED&q=${encodeURIComponent('Unfinished Student')}`, { token: frontDesk });
+    const ids_ = after.body.bookings.map((r: any) => r.id);
+    assert.ok(!ids_.includes(again), 'a paid booking is not unfinished');
+    assert.equal(after.body.bookings.find((r: any) => r.id === id)?.bookedSince, true);
   });
 
   it('under 18: a guardian must co-sign', async () => {
@@ -441,7 +503,7 @@ describe('Booking a regular class', () => {
     // A high-risk answer is offered the same shortcut: it never stops a booking.
     const other = await signup('Desk Heart Student');
     const studentRes = await prisma.customerAccount.findUniqueOrThrow({ where: { id: other.accountId } });
-    const student = await createStudent(admin, { fullName: 'Desk Heart Student', mobile: '9' + studentRes.mobile.slice(1, 9) + '7', dob: '1980-01-01', address: '1 Main Road', emergencyContactName: 'X Y', emergencyContactRelation: 'Son', emergencyContactPhone: '9876500000' });
+    const student = await createStudent(admin, { fullName: 'Desk Heart Student', mobile: '8' + studentRes.mobile.slice(1, 9) + '7', dob: '1980-01-01', address: '1 Main Road', emergencyContactName: 'X Y', emergencyContactRelation: 'Son', emergencyContactPhone: '9876500000' });
     await call('POST', `/api/website-logins/${other.accountId}/link`, { token: admin, body: { studentId: student.id } });
     await prisma.consentForm.create({
       data: { studentId: student.id, formDate: new Date(), templateVersion: 2, status: 'FINALIZED', finalizedAt: new Date(), healthFlags: { heart: true }, consentSafetyAck: true, studioPoliciesAck: true, codeOfConductAck: true, finalAck: true },
@@ -692,5 +754,144 @@ describe('Booking jobs', () => {
     const second = await tick();
     assert.ok(second.body.result.bookings.escalated >= 1, JSON.stringify(second.body.result.bookings));
     assert.ok(await prisma.notification.findFirst({ where: { entityId: slow.id, roleTarget: 'ADMIN', title: { startsWith: 'Overdue review' } } }));
+  });
+});
+
+// ───────────────────────── WhatsApp booking messages ─────────────────────────
+
+describe('WhatsApp booking messages', () => {
+  it('one click submits the ready-made templates to Meta, switches their rules on once approved, and a paid booking gets the confirmation', async () => {
+    const before = await call('GET', '/api/whatsapp/booking-messages', { token: admin });
+    assert.equal(before.status, 200, JSON.stringify(before.body));
+    assert.ok(before.body.messages.every((m: any) => m.state === 'NOT_CREATED'));
+    assert.equal((await call('POST', '/api/whatsapp/booking-messages/setup', { token: frontDesk })).status, 403);
+
+    const first = await call('POST', '/api/whatsapp/booking-messages/setup', { token: admin });
+    assert.equal(first.status, 200, JSON.stringify(first.body));
+    assert.deepEqual(first.body.submitted, ['booking_confirmed', 'class_starts_soon', 'payment_thank_you', 'balance_due_soon']);
+    assert.deepEqual(first.body.turnedOn, [], 'nothing is switched on before Meta approves');
+    assert.ok(first.body.messages.every((m: any) => m.state === 'WAITING_FOR_META'));
+    const submitted = whatsappMock.templates.find((t) => t.name === 'booking_confirmed')!;
+    assert.equal(submitted.category, 'UTILITY');
+    assert.match(submitted.components[0].text!, /^Hi \{\{1\}\}, your place is confirmed/);
+
+    // Meta approves them: pressing again switches the rules on; a third press changes nothing.
+    for (const t of whatsappMock.templates) t.status = 'APPROVED';
+    const second = await call('POST', '/api/whatsapp/booking-messages/setup', { token: admin });
+    assert.equal(second.body.submitted.length, 0, 'nothing is submitted twice');
+    assert.equal(second.body.turnedOn.length, 4);
+    assert.ok(
+      second.body.messages.every((m: any) => m.state === 'ON'),
+      JSON.stringify(second.body.messages),
+    );
+    assert.equal((await call('POST', '/api/whatsapp/booking-messages/setup', { token: admin })).body.turnedOn.length, 0);
+    assert.equal(await prisma.reminderRule.count({ where: { isEnabled: true } }), 4);
+
+    // The studio address comes from Website → Contact details.
+    await prisma.contentBlock.upsert({
+      where: { key: 'site.settings' },
+      create: { key: 'site.settings', draft: {}, published: { ...CONTENT_DEFAULTS['site.settings'], address: ['12 Lake Road', 'Bengaluru'] } },
+      update: { published: { ...CONTENT_DEFAULTS['site.settings'], address: ['12 Lake Road', 'Bengaluru'] } },
+    });
+
+    // A paid booking with WhatsApp ticked gets the confirmation, with the class time and where to go.
+    whatsappMock.reset();
+    const web = await signup('Kavya Menon');
+    const startDate = day(3);
+    const id = await start(web.token, { coursePlanId: ids.studioPlan, classTimingId: ids.daily, startDate });
+    await fill(web.token, id);
+    assert.equal((await sign(web.token, id)).status, 200);
+    await pay(web.token, id);
+    const calls = await eventually(async () => {
+      const mine = whatsappMock.calls.filter((c) => c.to?.endsWith(web.mobile));
+      return mine.length >= 2 ? mine : null;
+    });
+    assert.ok(calls, 'the confirmation and the payment thank-you are sent');
+    const confirm = calls.find((c) => c.template === 'booking_confirmed')!;
+    const readable = new Date(`${startDate}T00:00:00Z`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+    assert.deepEqual(confirm.params, ['Kavya', 'Morning Hatha (1 Month)', 'Daily 6 PM', readable, 'Moksha Wellness, 12 Lake Road, Bengaluru']);
+    assert.ok(calls.some((c) => c.template === 'payment_thank_you'));
+
+    // An online class says where to find the link instead of an address.
+    const online = await signup('Online Kavya');
+    const onlineId = await start(online.token, { coursePlanId: ids.onlinePlan, startDate: day(4) });
+    await fill(online.token, onlineId, { agreements: { ...AGREE, online: true } });
+    assert.equal((await sign(online.token, onlineId)).status, 200);
+    await pay(online.token, onlineId);
+    const onlineConfirm = await eventually(async () => whatsappMock.calls.find((c) => c.to?.endsWith(online.mobile) && c.template === 'booking_confirmed') ?? null);
+    assert.equal(onlineConfirm?.params[4], 'Online — the Zoom link is in your Moksha Wellness account');
+    assert.equal(onlineConfirm?.params[2], 'as arranged with the studio', 'no class time: a fallback, never an empty value');
+
+    // No WhatsApp tick → no message.
+    const quiet = await signup('No WhatsApp');
+    const quietId = await start(quiet.token, { coursePlanId: ids.studioPlan, classTimingId: ids.daily, startDate: day(3) });
+    await fill(quiet.token, quietId, { agreements: { ...AGREE, whatsappOptIn: false } });
+    assert.equal((await sign(quiet.token, quietId)).status, 200);
+    await pay(quiet.token, quietId);
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(whatsappMock.calls.filter((c) => c.to?.endsWith(quiet.mobile)).length, 0);
+
+    await prisma.reminderRule.updateMany({ data: { isEnabled: false } });
+  });
+
+  it('a reminder sent by hand from a class list: shows what each student gets, then sends it', async () => {
+    assert.equal((await call('GET', '/api/whatsapp/reminders/options', { token: frontDesk })).status, 403);
+    const options = await call('GET', '/api/whatsapp/reminders/options', { token: admin });
+    assert.equal(options.status, 200, JSON.stringify(options.body));
+    assert.equal(options.body.configured, true);
+    assert.deepEqual(
+      options.body.templates.slice(0, 2).map((t: any) => t.name),
+      ['class_starts_soon', 'balance_due_soon'],
+      'the usual reminders come first',
+    );
+    const soon = options.body.templates[0];
+    const due = options.body.templates[1];
+    assert.equal(soon.label, 'Class reminder (starts on…, time, where)');
+    assert.deepEqual(soon.params, ['{first_name}', '{course}', '{start_date}', '{class_time}', '{where}']);
+
+    const { courseId } = await prisma.coursePlan.findUniqueOrThrow({ where: { id: ids.studioPlan } });
+    const kavya = await prisma.student.findFirstOrThrow({ where: { fullName: 'Kavya Menon' } });
+    const quiet = await prisma.student.findFirstOrThrow({ where: { fullName: 'No WhatsApp' } });
+    const preview = await call('POST', '/api/whatsapp/reminders/preview', {
+      token: admin,
+      body: { templateId: soon.id, params: soon.params, studentIds: [kavya.id, quiet.id], courseId },
+    });
+    assert.equal(preview.status, 200, JSON.stringify(preview.body));
+    const [k, q] = preview.body.recipients;
+    assert.equal(k.optedIn, true);
+    assert.equal(k.missing, null);
+    assert.match(k.text, /^Hi Kavya, a reminder that your Morning Hatha \(1 Month\) starts on .+\n\nClass time: Daily 6 PM\nWhere: Moksha Wellness, 12 Lake Road, Bengaluru/);
+    assert.equal(q.optedIn, false, 'no WhatsApp tick: shown, but it will not go to them');
+
+    // Kavya paid in full, so a balance reminder has nothing to say.
+    const duePreview = await call('POST', '/api/whatsapp/reminders/preview', { token: admin, body: { templateId: due.id, params: due.params, studentIds: [kavya.id], courseId } });
+    assert.equal(duePreview.body.recipients[0].missing, 'Nothing is due');
+
+    whatsappMock.reset();
+    const sent = await call('POST', '/api/whatsapp/campaigns', {
+      token: admin,
+      body: { name: 'Class reminder — Morning Hatha', templateId: soon.id, params: soon.params, studentIds: [kavya.id, quiet.id], courseId },
+    });
+    assert.equal(sent.status, 201, JSON.stringify(sent.body));
+    assert.equal(sent.body.queued, 1);
+    assert.equal(sent.body.skipped, 1);
+    const msg = await eventually(async () => whatsappMock.calls.find((c) => c.to?.endsWith(kavya.mobile)) ?? null);
+    assert.equal(msg?.template, 'class_starts_soon');
+    assert.equal(msg?.params[1], 'Morning Hatha (1 Month)');
+    assert.equal(whatsappMock.calls.filter((c) => c.to?.endsWith(quiet.mobile)).length, 0);
+
+    // A message that can't be filled in is not sent (Meta would refuse a blank value anyway).
+    const blank = await call('POST', '/api/whatsapp/campaigns', { token: admin, body: { name: 'Balance reminder', templateId: due.id, params: due.params, studentIds: [kavya.id], courseId } });
+    assert.equal(blank.status, 201, JSON.stringify(blank.body));
+    assert.equal(blank.body.queued, 0);
+    assert.equal(blank.body.incomplete, 1);
+    const log = await prisma.messageLog.findFirstOrThrow({ where: { campaignId: blank.body.campaign.id } });
+    assert.equal(log.status, 'MISSING_DETAILS');
+    assert.match(log.error ?? '', /Nothing is due/);
+
+    // "Your class starts on…" doesn't fit someone who has already started.
+    await prisma.enrollment.updateMany({ where: { studentId: kavya.id }, data: { startDate: new Date(`${day(-2)}T00:00:00Z`) } });
+    const started = await call('POST', '/api/whatsapp/reminders/preview', { token: admin, body: { templateId: soon.id, params: soon.params, studentIds: [kavya.id], courseId } });
+    assert.equal(started.body.recipients[0].missing, 'Already started');
   });
 });

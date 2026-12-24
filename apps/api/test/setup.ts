@@ -49,10 +49,20 @@ export interface MockCall {
   params: string[];
   authorization: string | undefined;
 }
+export interface MockTemplate {
+  id: string;
+  name: string;
+  language: string;
+  status: string;
+  category: string;
+  components: { type: string; text?: string }[];
+}
 export const whatsappMock = {
   calls: [] as MockCall[],
   /** Next responses to serve (FIFO); default is a successful send. */
   queue: [] as { status: number; body: unknown }[],
+  /** Message templates "in Meta": listed by GET …/message_templates, added by POST (as PENDING). */
+  templates: [] as MockTemplate[],
   reset() {
     this.calls.length = 0;
     this.queue.length = 0;
@@ -64,6 +74,16 @@ const server = http.createServer((req, res) => {
   req.on('data', (c) => (raw += c));
   req.on('end', () => {
     const body = JSON.parse(raw || '{}');
+    const reply = (status: number, payload: unknown) => {
+      res.writeHead(status, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(payload));
+    };
+    if (req.url?.includes('/message_templates')) {
+      if (req.method === 'GET') return reply(200, { data: whatsappMock.templates });
+      const t: MockTemplate = { id: `tpl_${++seq}`, name: body.name, language: body.language, status: 'PENDING', category: body.category, components: body.components };
+      whatsappMock.templates.push(t);
+      return reply(200, { id: t.id, status: t.status, category: t.category });
+    }
     whatsappMock.calls.push({
       to: body.to,
       template: body.template?.name,
@@ -86,6 +106,7 @@ if (process.env.TEST_WHATSAPP_UNCONFIGURED === '1') {
 } else {
   process.env.WHATSAPP_PHONE_NUMBER_ID = '100000000000001';
   process.env.WHATSAPP_ACCESS_TOKEN = TEST_WHATSAPP_TOKEN;
+  process.env.WHATSAPP_BUSINESS_ACCOUNT_ID = '200000000000002';
 }
 process.env.WHATSAPP_API_BASE_URL = `http://127.0.0.1:${mockPort}`;
 process.env.WHATSAPP_APP_SECRET = '';

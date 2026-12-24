@@ -6,6 +6,7 @@ import { inr } from '../lib/format';
 import { Badge, Button, Callout, Card, EmptyState, Loading, PageHeader, useFeedback } from '../components/ui';
 import AddClass from '../components/classes/AddClass';
 import EditClass from '../components/classes/EditClass';
+import ClassStudents, { ROSTER_ROLES } from '../components/classes/ClassStudents';
 import { DISCIPLINE_LABEL, STATUS, WHERE_LABEL, timeWord, type ClassItem } from '../components/classes/parts';
 import { usePreview } from './cms/shared';
 
@@ -15,6 +16,8 @@ const MANAGERS = ['SUPER_ADMIN', 'ADMIN', 'MANAGER'];
 export default function Classes() {
   const { user } = useAuth();
   const canEdit = MANAGERS.includes(user?.role ?? '');
+  const canSeeStudents = ROSTER_ROLES.includes(user?.role ?? '');
+  const [roster, setRoster] = useState<{ id: string; name: string } | null>(null);
   const qc = useQueryClient();
   const { toast } = useFeedback();
   const preview = usePreview();
@@ -104,6 +107,7 @@ export default function Classes() {
                     onEdit={(tab) => setEditing({ id: c.id, tab })}
                     onCopy={() => copy.mutate(c.id)}
                     onView={() => preview(c.type === 'TEACHER_TRAINING' ? '/teacher-training' : '/classes')}
+                    onStudents={canSeeStudents ? () => setRoster({ id: c.id, name: c.name }) : undefined}
                     onUp={i > 0 ? () => move(g.list, i, -1) : undefined}
                     onDown={i < g.list.length - 1 ? () => move(g.list, i, 1) : undefined}
                     busy={reorder.isPending || copy.isPending}
@@ -124,6 +128,7 @@ export default function Classes() {
         </>
       )}
       {adding && <AddClass onClose={() => setAdding(false)} />}
+      {roster && <ClassStudents classId={roster.id} name={roster.name} onClose={() => setRoster(null)} />}
       {editingItem && <EditClass key={editingItem.id} item={editingItem} canEdit={canEdit} startTab={editing?.tab} onClose={() => setEditing(null)} />}
     </div>
   );
@@ -135,6 +140,7 @@ function ClassRow({
   onEdit,
   onCopy,
   onView,
+  onStudents,
   onUp,
   onDown,
   busy,
@@ -144,6 +150,8 @@ function ClassRow({
   onEdit: (tab?: 'about' | 'prices' | 'times' | 'website') => void;
   onCopy: () => void;
   onView?: () => void;
+  /** Opens the list of current students (with health notes); missing for roles that can't see it. */
+  onStudents?: () => void;
   onUp?: () => void;
   onDown?: () => void;
   busy: boolean;
@@ -194,6 +202,11 @@ function ClassRow({
           )}
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
+          {onStudents && (
+            <Button variant="ghost" onClick={onStudents}>
+              Students
+            </Button>
+          )}
           <Button variant="ghost" onClick={() => onEdit()}>
             {item.status === 'DRAFT' && item.missingToGoLive.length ? 'Finish setting up' : canEdit ? 'Edit' : 'View'}
           </Button>

@@ -36,6 +36,23 @@ const idOf = (v: string, what = 'Booking') => {
   return p.data;
 };
 
+/** Unfinished bookings shown for follow-up: still open or expired in the last 30 days. */
+const UNFINISHED_DAYS = 30;
+const unfinishedWhere = (): Prisma.BookingWhereInput => ({
+  status: { in: ['DRAFT', 'EXPIRED'] },
+  updatedAt: { gte: new Date(Date.now() - UNFINISHED_DAYS * 86_400_000) },
+});
+
+/** The step a student stopped at, so the front desk knows what to help with. */
+function stoppedAt(b: FullBooking): 'DETAILS' | 'HEALTH' | 'TRAINING' | 'SIGN' | 'PAY' {
+  const consent = (b.consent ?? {}) as unknown as BookingConsentData;
+  if (!b.details) return 'DETAILS';
+  if (!consent.health) return 'HEALTH';
+  if (b.coursePlan.course.category === 'TEACHER_TRAINING' && !b.trainingAnswers) return 'TRAINING';
+  if (!consent.signed) return 'SIGN';
+  return 'PAY';
+}
+
 function listRow(b: FullBooking) {
   return {
     id: b.id,
@@ -57,25 +74,34 @@ function listRow(b: FullBooking) {
     repliedAt: b.repliedAt,
     hasOffer: !!b.offer,
     createdAt: b.createdAt,
+    updatedAt: b.updatedAt,
     confirmedAt: b.confirmedAt,
+    stoppedAt: b.status === 'DRAFT' || b.status === 'EXPIRED' ? stoppedAt(b) : null,
   };
 }
 
-// GET /api/bookings?status=&q=&page= — status=REVIEW is the review queue.
+// GET /api/bookings?status=&q=&page= — status=REVIEW is the review queue; status=UNFINISHED lists
+// bookings started but not paid (last 30 days), for the front desk to call.
 bookingsRouter.get(
   '/',
   view,
   asyncHandler(async (req, res) => {
     const q = z
       .object({
-        status: z.enum([...STATUSES, 'REVIEW']).optional(),
+        status: z.enum([...STATUSES, 'REVIEW', 'UNFINISHED']).optional(),
         q: z.string().trim().max(100).optional(),
         page: z.coerce.number().int().min(1).default(1),
         pageSize: z.coerce.number().int().min(1).max(100).default(25),
       })
       .parse(req.query);
     const where: Prisma.BookingWhereInput = {
-      ...(q.status === 'REVIEW' ? { status: 'UNDER_REVIEW' } : q.status ? { status: q.status as BookingStatus } : { status: { notIn: ['DRAFT', 'EXPIRED'] } }),
+      ...(q.status === 'REVIEW'
+        ? { status: 'UNDER_REVIEW' }
+        : q.status === 'UNFINISHED'
+          ? unfinishedWhere()
+          : q.status
+            ? { status: q.status as BookingStatus }
+            : { status: { notIn: ['DRAFT', 'EXPIRED'] } }),
       ...(q.q
         ? {
             OR: [
@@ -87,25 +113,37 @@ bookingsRouter.get(
           }
         : {}),
     };
-    const [total, rows, counts] = await Promise.all([
+    const [total, rows, counts, unfinished] = await Promise.all([
       prisma.booking.count({ where }),
       prisma.booking.findMany({
         where,
         include: bookingInclude,
         // The review queue shows the longest-waiting first.
-        orderBy: q.status === 'REVIEW' ? { reviewStartedAt: 'asc' } : { createdAt: 'desc' },
+        // Unfinished: the most recently active first (the warmest to call).
+        orderBy: q.status === 'REVIEW' ? { reviewStartedAt: 'asc' } : q.status === 'UNFINISHED' ? { updatedAt: 'desc' } : { createdAt: 'desc' },
         skip: (q.page - 1) * q.pageSize,
         take: q.pageSize,
       }),
       prisma.booking.groupBy({ by: ['status'], _count: true }),
+      prisma.booking.count({ where: unfinishedWhere() }),
     ]);
+    // An unfinished booking whose student has since booked the same class needs no call.
+    const unfinishedRows = rows.filter((b) => b.status === 'DRAFT' || b.status === 'EXPIRED');
+    const later = unfinishedRows.length
+      ? await prisma.booking.findMany({
+          where: { accountId: { in: [...new Set(unfinishedRows.map((b) => b.accountId))] }, status: { in: ['UNDER_REVIEW', 'CONFIRMED'] } },
+          select: { accountId: true, createdAt: true, coursePlan: { select: { courseId: true } } },
+        })
+      : [];
+    const bookedSince = (b: FullBooking) =>
+      later.some((o) => o.accountId === b.accountId && o.coursePlan.courseId === b.coursePlan.courseId && o.createdAt > b.createdAt);
     res.json({
       ok: true,
       total,
       page: q.page,
       pageSize: q.pageSize,
-      bookings: rows.map(listRow),
-      counts: Object.fromEntries(counts.map((c) => [c.status, c._count])),
+      bookings: rows.map((b) => ({ ...listRow(b), ...(b.status === 'DRAFT' || b.status === 'EXPIRED' ? { bookedSince: bookedSince(b) } : {}) })),
+      counts: { ...Object.fromEntries(counts.map((c) => [c.status, c._count])), UNFINISHED: unfinished },
     });
   }),
 );

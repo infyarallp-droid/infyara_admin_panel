@@ -4,10 +4,11 @@ import { mediaUrlSchema } from '@moksha/shared';
 import { prisma } from '../../lib/prisma.js';
 import { asyncHandler, HttpError } from '../../lib/http.js';
 import { audit } from '../../lib/audit.js';
-import { dateOnly, today } from '../../lib/dates.js';
+import { addDaysISO, dateOnly, today, toISODate } from '../../lib/dates.js';
 import { revalidateWebsite } from '../../lib/revalidate.js';
 import { requireAuth, requireRole } from '../../middleware/auth.js';
 import { toPaise } from '../billing/billing.service.js';
+import { HEALTH_ROLES, hasHealthNote, healthSummaries } from '../consent/health.js';
 import {
   classInclude,
   DAY_ORDER,
@@ -135,6 +136,51 @@ classesRouter.get(
     const classes = [];
     for (const c of courses) classes.push(await presentClass(prisma, c));
     res.json({ ok: true, classes });
+  }),
+);
+
+// GET /api/classes/:id/students — who is coming: current and upcoming students per class time, with
+// what they told us about their health, so the instructor can adapt the practice. Not for accountants.
+classesRouter.get(
+  '/:id/students',
+  requireRole(...HEALTH_ROLES),
+  asyncHandler(async (req, res) => {
+    const id = idOf(req.params.id);
+    const course = await prisma.course.findUnique({ where: { id }, include: { timings: true } });
+    if (!course) throw new HttpError(404, 'Class not found');
+    const todayStr = today();
+    const enrollments = await prisma.enrollment.findMany({
+      where: { coursePlan: { courseId: id }, status: 'ACTIVE', endDate: { gte: dateOnly(todayStr) } },
+      include: { student: { select: { id: true, fullName: true, mobile: true, status: true } }, coursePlan: { select: { title: true } } },
+      orderBy: { startDate: 'asc' },
+    });
+    const health = await healthSummaries([...new Set(enrollments.map((e) => e.studentId))]);
+    const recentFrom = addDaysISO(todayStr, -14);
+    const rows = enrollments.map((e) => {
+      const start = toISODate(e.startDate);
+      return {
+        enrollmentId: e.id,
+        timeId: e.classTimingId,
+        student: e.student,
+        plan: e.coursePlan.title,
+        startDate: start,
+        endDate: toISODate(e.endDate),
+        /** Started in the last two weeks, or starting soon: someone the instructor may not know yet. */
+        isNew: start >= recentFrom,
+        health: health.get(e.studentId) ?? null,
+      };
+    });
+    // Students with something to tell first, then by name.
+    rows.sort((a, b) => Number(hasHealthNote(b.health)) - Number(hasHealthNote(a.health)) || a.student.fullName.localeCompare(b.student.fullName));
+    const groups = [
+      ...course.timings
+        .filter((t) => rows.some((r) => r.timeId === t.id))
+        .map((t) => ({ timeId: t.id as string | null, name: t.label, students: rows.filter((r) => r.timeId === t.id) })),
+      ...(rows.some((r) => !r.timeId || !course.timings.some((t) => t.id === r.timeId))
+        ? [{ timeId: null, name: 'No class time chosen', students: rows.filter((r) => !r.timeId || !course.timings.some((t) => t.id === r.timeId)) }]
+        : []),
+    ];
+    res.json({ ok: true, class: { id: course.id, name: course.name }, total: rows.length, withHealthNotes: rows.filter((r) => hasHealthNote(r.health)).length, groups });
   }),
 );
 
