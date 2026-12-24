@@ -3,7 +3,7 @@ import { prisma } from '../../lib/prisma.js';
 import { env } from '../../lib/env.js';
 import { isWhatsAppConfigured, sendWhatsAppTemplate, toWhatsAppRecipient } from '../../lib/whatsappSend.js';
 import { mayMessage } from './consent.service.js';
-import { fireEventRules } from './rules.service.js';
+import { fireEventRules, whereFor } from './rules.service.js';
 
 export type MessageEvent = 'RENEWAL_REMINDER' | 'PAYMENT_RECEIVED' | 'ADMISSION_CONFIRMATION' | 'RULE' | 'CAMPAIGN';
 
@@ -169,10 +169,12 @@ export async function notifyPaymentReceived(a: {
   // An enabled "Payment confirmation" rule (WhatsApp → Rules) takes over from the env template.
   const payment = await prisma.payment.findUnique({
     where: { id: a.paymentId },
-    include: { invoice: { include: { enrollment: { include: { coursePlan: { include: { course: true } } } } } } },
+    include: { invoice: { include: { enrollment: { include: { coursePlan: { include: { course: true } }, classTiming: true } } } } },
   });
   if (payment) {
+    const e = payment.invoice.enrollment;
     const viaRules = await fireEventRules('PAYMENT_RECEIVED', {
+      where: e ? (await whereFor([e])).get(e.id) : null,
       studentId: a.studentId,
       mobile: a.mobile,
       entityId: a.paymentId,
@@ -207,10 +209,11 @@ export async function notifyAdmission(a: {
 }): Promise<SendOutcome | null> {
   const enrollment = await prisma.enrollment.findUnique({
     where: { id: a.enrollmentId },
-    include: { coursePlan: { include: { course: true } } },
+    include: { coursePlan: { include: { course: true } }, classTiming: true },
   });
   if (enrollment) {
     const viaRules = await fireEventRules('ENROLLMENT_CREATED', {
+      where: (await whereFor([enrollment])).get(enrollment.id),
       studentId: a.studentId,
       mobile: a.mobile,
       entityId: a.enrollmentId,

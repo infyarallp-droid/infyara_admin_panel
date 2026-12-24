@@ -544,7 +544,8 @@ describe('WhatsApp consent, campaigns, rules and the outbox', () => {
     const sent = callsTo(s.mobile);
     assert.equal(sent.length, 1, 'one reminder, not one per tick, and no extra built-in reminder');
     assert.equal(sent[0].template, 'class_update');
-    assert.deepEqual(sent[0].params, ['Rule Target', `your Hatha Yoga (1 Month) ends on ${day(3)}`]);
+    const readable = new Date(`${day(3)}T00:00:00Z`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+    assert.deepEqual(sent[0].params, ['Rule Target', `your Hatha Yoga (1 Month) ends on ${readable}`], 'dates read naturally, e.g. "Tue, 5 Jan 2027"');
 
     await call('PATCH', `/api/whatsapp/rules/${rule.body.rule.id}/enabled`, { token: admin, body: { isEnabled: false } });
   });

@@ -4,6 +4,7 @@ import { prisma } from '../../lib/prisma.js';
 import { env } from '../../lib/env.js';
 import { asyncHandler, HttpError } from '../../lib/http.js';
 import { safeEqual } from '../../lib/tokens.js';
+import { isRazorpayConfigured } from '../../lib/razorpay.js';
 
 // Public, read-only website content. One request returns everything the website
 // renders; the website caches it and is told to refresh when an admin publishes.
@@ -155,6 +156,8 @@ export async function loadPublicSite(preview = false) {
   return {
     generatedAt: now.toISOString(),
     preview,
+    /** Online payment is set up, so "Book" buttons can work. Without it the website shows "Ask about schedule & fees". */
+    onlineBooking: isRazorpayConfigured(),
     /** Tax added at checkout on top of plan fees (0 = none). */
     taxPercent: env.TAX_PERCENT,
     /** The AI chatbot can run (an Anthropic key is configured); the admin switches it on/off in "AI chatbot". */

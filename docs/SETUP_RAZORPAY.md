@@ -55,7 +55,7 @@ RAZORPAY_KEY_SECRET=...
 RAZORPAY_WEBHOOK_SECRET=...
 ```
 
-Locally, put the same three lines in the admin panel's `.env`. Restart the API.
+Locally, put the key id and secret in `apps/api/.env` (it wins over the root `.env`, so empty lines there would hide keys set elsewhere). The webhook secret can stay empty locally: Razorpay cannot reach your computer, and payments are still confirmed when the student returns from checkout. Restart the API.
 Admin panel → **Online Payments** now shows a blue *Test mode* banner and the webhook URL.
 
 Pay buttons appear on the website only when these keys are set.
@@ -70,17 +70,16 @@ Pay buttons appear on the website only when these keys are set.
 
 | Method | Details |
 |---|---|
-| Card (success) | `4111 1111 1111 1111` (Visa) or `5267 3181 8797 5449` (Mastercard), any future expiry, any CVV → on the bank page choose **Success** |
-| Card (failure) | same card → choose **Failure** on the bank page |
-| UPI (success) | UPI id `success@razorpay` |
-| UPI (failure) | UPI id `failure@razorpay` |
-| Netbanking | any bank → **Success** / **Failure** |
+| **Netbanking (easiest)** | any bank → Razorpay's pretend bank page → **Success** or **Failure** |
+| Card | `4100 2800 0000 1007` (Visa) or `5500 6700 0000 1002` (Mastercard), any future expiry, any CVV → on the bank page choose **Success** or **Failure** |
+| UPI | UPI id `success@razorpay` / `failure@razorpay` — only if the window shows a *UPI ID* box; on a computer it often shows just a QR code |
 
-(Razorpay occasionally updates test data — see *razorpay.com/docs/payments/payments/test-card-details*.)
+Never scan the test QR code with a real UPI app (PhonePe, GPay…): it is not a real payment and the app shows an error.
+(Razorpay updates test data from time to time — see *razorpay.com/docs/payments/payments/test-card-details*.)
 
 **Demo script:**
-1. On the website: **Sign in** → *My account* → **Pay now** on an invoice (or *Classes* → **Join online**, choose a start date).
-2. Pay with `success@razorpay` → the page shows **Payment successful**; *My account* shows the receipt (PDF).
+1. On the website: **Sign in** → *My account* → **Pay now** on an invoice (or *Classes* → **Book**, and complete the booking form).
+2. Pay with **Netbanking → any bank → Success** → the page shows **Payment successful** (or **You're booked!**); *My account* shows the receipt (PDF).
 3. Admin → **Online Payments**: the order is **Paid**, with method, Razorpay fee and the student. The invoice is **Paid** and has a receipt; a plan purchase also created the enrolment and the student record if new.
 4. Try `failure@razorpay` → the website shows the failure and lets the student retry; admin shows **Failed**.
 5. **Refund**: admin → *Online Payments* → open a paid order → **Refund…** → amount + reason. In test mode the refund is processed instantly; the invoice's paid amount drops accordingly.

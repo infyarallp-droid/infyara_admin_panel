@@ -8,6 +8,8 @@ import { daysLabel, ENROLLMENT_STATUS, fmtDate, inr, PAYMENT_STATUS, STUDENT_STA
 import { Badge, Button, Card, Field, Input, Spinner } from '../components/ui';
 import EnrollDrawer from '../components/EnrollDrawer';
 import RenewDialog, { type RenewTarget } from '../components/RenewDialog';
+import { HealthNote } from '../components/HealthNote';
+import SendReminder, { REMINDER_ROLES } from '../components/whatsapp/SendReminder';
 
 const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
 
@@ -16,6 +18,8 @@ export default function StudentProfile() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const canDeactivate = ['SUPER_ADMIN', 'ADMIN', 'MANAGER'].includes(user?.role ?? '');
+  const canRemind = REMINDER_ROLES.includes(user?.role ?? '');
+  const [reminding, setReminding] = useState(false);
   const [params, setParams] = useSearchParams();
   const [enroll, setEnroll] = useState(false);
   const [renewing, setRenewing] = useState<RenewTarget | null>(null);
@@ -103,6 +107,11 @@ export default function StudentProfile() {
                 Deactivate
               </Button>
             ))}
+          {canRemind && (
+            <Button variant="ghost" onClick={() => setReminding(true)}>
+              WhatsApp reminder
+            </Button>
+          )}
           <Button variant="ghost" onClick={() => setEnroll(true)} disabled={manuallyInactive} title={manuallyInactive ? 'Reactivate the student to add an enrolment' : undefined}>
             + Enroll
           </Button>
@@ -119,6 +128,14 @@ export default function StudentProfile() {
             dismiss
           </button>
         </p>
+      )}
+
+      {s.health !== undefined && (
+        <Card>
+          <h3 className="mb-2 font-semibold">Health</h3>
+          <p className="mb-3 text-xs text-slate-500">From their latest signed consent form. Adapt the practice to suit them; this never stops a booking.</p>
+          <HealthNote health={s.health} invalidate={[['student', id ?? '']]} />
+        </Card>
       )}
 
       <div className="grid gap-6 md:grid-cols-2">
@@ -268,6 +285,7 @@ export default function StudentProfile() {
         )}
       </Card>
 
+      {reminding && <SendReminder students={[{ id: s.id }]} to={s.fullName} onClose={() => setReminding(false)} />}
       {enroll && (
         <EnrollDrawer
           studentId={id!}

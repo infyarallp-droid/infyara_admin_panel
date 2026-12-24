@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../../lib/prisma.js';
 import { asyncHandler, HttpError } from '../../lib/http.js';
+import { dateOnly } from '../../lib/dates.js';
 import { requireAuth, requireRole } from '../../middleware/auth.js';
 
 export const coursesRouter = Router();
@@ -174,13 +175,26 @@ coursesRouter.delete(
 
 // ───────────── Class timings ─────────────
 
-const timingSchema = z.object({
+const timingFields = z.object({
   courseId: z.string().uuid().optional(),
   label: z.string().min(1),
   days: z.array(z.string()).optional(),
   trainerId: z.string().uuid().optional(),
-  capacity: z.number().int().positive().optional(),
+  /** Seats; online bookings stop when it is full. null = no limit. */
+  capacity: z.number().int().positive().nullable().optional(),
+  /** Fixed start date for a cohort (YYYY-MM-DD); null = students choose their start date. */
+  startsOn: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD')
+    .nullable()
+    .optional(),
 });
+const withStartDate = <T extends { startsOn?: string | null }>({ startsOn, ...rest }: T) => ({
+  ...rest,
+  ...(startsOn !== undefined ? { startsOn: startsOn === null ? null : dateOnly(startsOn) } : {}),
+});
+const timingSchema = timingFields.transform(withStartDate);
+const timingUpdateSchema = timingFields.partial().transform(withStartDate);
 
 coursesRouter.get(
   '/timings/all',
@@ -208,7 +222,7 @@ coursesRouter.put(
   '/timings/:id',
   manage,
   asyncHandler(async (req, res) => {
-    const input = timingSchema.partial().parse(req.body);
+    const input = timingUpdateSchema.parse(req.body);
     const timing = await prisma.classTiming.update({ where: { id: req.params.id }, data: input });
     res.json({ ok: true, timing });
   }),

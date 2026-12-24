@@ -596,7 +596,7 @@ describe('TC-13 Consent form — draft, finalise, PDF', () => {
     await call('PUT', `/api/consent/forms/${formId}`, { token: frontDesk, body: { consentSafetyAck: true, healthOther: 'keep me' } });
     const noAcks = await call('POST', `/api/consent/forms/${formId}/finalize`, { token: frontDesk });
     assert.equal(noAcks.status, 400);
-    assert.match(noAcks.body.error, /Section 3 \(Studio Policies\).*Section 5/);
+    assert.match(noAcks.body.error, /agree to sections 2 to 5/);
 
     await call('PUT', `/api/consent/forms/${formId}`, { token: frontDesk, body: ACKS });
     const noSig = await call('POST', `/api/consent/forms/${formId}/finalize`, { token: frontDesk });

@@ -66,10 +66,10 @@ export default function ConsentTemplates() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold">Consent Templates</h1>
+        <h1 className="text-2xl font-bold">Sign-up form</h1>
         <p className="text-sm text-slate-500">
-          Edit the default consent content. Saving creates a new version; already-signed forms keep their
-          original text.
+          The rules and health questions every student agrees to and signs (online and at the desk). Saving creates a
+          new version; forms already signed keep the words they were signed with.
         </p>
       </div>
 

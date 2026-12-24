@@ -39,7 +39,7 @@ paymentsRouter.get(
   asyncHandler(async (req, res) => {
     const q = z
       .object({
-        status: z.enum(['CREATED', 'ATTEMPTED', 'PAID', 'FAILED', 'EXPIRED', 'NEEDS_REVIEW']).optional(),
+        status: z.enum(['CREATED', 'ATTEMPTED', 'PAID', 'FAILED', 'EXPIRED', 'NEEDS_REVIEW', 'ON_HOLD', 'REFUNDED']).optional(),
         q: z.string().trim().max(100).optional(),
         page: z.coerce.number().int().min(1).default(1),
         pageSize: z.coerce.number().int().min(1).max(100).default(25),

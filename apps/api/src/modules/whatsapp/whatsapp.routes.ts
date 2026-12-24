@@ -6,10 +6,12 @@ import { prisma } from '../../lib/prisma.js';
 import { env } from '../../lib/env.js';
 import { asyncHandler, HttpError } from '../../lib/http.js';
 import { audit } from '../../lib/audit.js';
+import { today, toISODate } from '../../lib/dates.js';
 import { isWhatsAppConfigured } from '../../lib/whatsappSend.js';
 import { requireAuth, requireRole } from '../../middleware/auth.js';
 import { consentMap, currentConsent, recordConsent } from '../messaging/consent.service.js';
 import { deliverQueued, enqueueMessage, studentPlaceholderValues } from '../messaging/rules.service.js';
+import { BOOKING_MESSAGES, bookingMessagesStatus, countVars, setUpBookingMessages, syncTemplatesFromMeta } from './bookingMessages.js';
 
 // Admin: WhatsApp reminders — templates, consent, campaigns (send now / schedule),
 // automatic rules, and the message history with delivery status.
@@ -57,10 +59,6 @@ whatsappAdminRouter.get(
   }),
 );
 
-const countVars = (body: string | null | undefined) => {
-  const nums = [...(body ?? '').matchAll(/\{\{(\d+)\}\}/g)].map((m) => Number(m[1]));
-  return nums.length ? Math.max(...nums) : 0;
-};
 
 // Manual entry: for templates already approved in Meta when sync is not configured.
 whatsappAdminRouter.post(
@@ -104,31 +102,39 @@ whatsappAdminRouter.delete(
 whatsappAdminRouter.post(
   '/templates/sync',
   asyncHandler(async (req, res) => {
-    if (!env.WHATSAPP_BUSINESS_ACCOUNT_ID || !env.WHATSAPP_ACCESS_TOKEN) {
-      throw new HttpError(409, 'Set WHATSAPP_BUSINESS_ACCOUNT_ID and WHATSAPP_ACCESS_TOKEN on the API to sync templates from Meta');
-    }
-    type MetaTemplate = { id: string; name: string; language: string; status: string; category: string; components?: { type: string; text?: string }[] };
-    const all: MetaTemplate[] = [];
-    let url: string | null =
-      `${env.WHATSAPP_API_BASE_URL}/${env.WHATSAPP_BUSINESS_ACCOUNT_ID}/message_templates?fields=id,name,language,status,category,components&limit=100`;
-    for (let page = 0; url && page < 20; page++) {
-      const resp: Response = await fetch(url, { headers: { Authorization: `Bearer ${env.WHATSAPP_ACCESS_TOKEN}` }, signal: AbortSignal.timeout(15_000) });
-      const body = (await resp.json().catch(() => null)) as { data?: MetaTemplate[]; paging?: { next?: string }; error?: { message?: string } } | null;
-      if (!resp.ok || !body) throw new HttpError(502, `Meta answered: ${body?.error?.message ?? `HTTP ${resp.status}`}`);
-      all.push(...(body.data ?? []));
-      url = body.paging?.next ?? null;
-    }
-    const now = new Date();
-    for (const t of all) {
-      const bodyText = t.components?.find((c) => c.type === 'BODY')?.text ?? null;
-      await prisma.whatsAppTemplate.upsert({
-        where: { name_language: { name: t.name, language: t.language } },
-        create: { name: t.name, language: t.language, category: t.category, status: t.status, bodyText, variableCount: countVars(bodyText), metaId: t.id, lastSyncedAt: now },
-        update: { category: t.category, status: t.status, bodyText, variableCount: countVars(bodyText), metaId: t.id, lastSyncedAt: now },
-      });
-    }
-    await audit(prisma, { userId: req.user!.sub, action: 'WA_TEMPLATES_SYNCED', entity: 'whatsapp_template', meta: { count: all.length } });
-    res.json({ ok: true, synced: all.length });
+    const synced = await syncTemplatesFromMeta();
+    await audit(prisma, { userId: req.user!.sub, action: 'WA_TEMPLATES_SYNCED', entity: 'whatsapp_template', meta: { count: synced } });
+    res.json({ ok: true, synced });
+  }),
+);
+
+// ───────────────────────── Booking messages (ready-made) ─────────────────────────
+
+// GET /api/whatsapp/booking-messages — the ready-made booking messages and where each stands.
+whatsappAdminRouter.get(
+  '/booking-messages',
+  asyncHandler(async (_req, res) => {
+    res.json({
+      ok: true,
+      metaConfigured: !!(env.WHATSAPP_BUSINESS_ACCOUNT_ID && env.WHATSAPP_ACCESS_TOKEN),
+      messages: await bookingMessagesStatus(),
+    });
+  }),
+);
+
+// POST /api/whatsapp/booking-messages/setup — submit the missing templates to Meta and switch on the
+// rules of the approved ones. Safe to press again (e.g. after Meta approves).
+whatsappAdminRouter.post(
+  '/booking-messages/setup',
+  asyncHandler(async (req, res) => {
+    const result = await setUpBookingMessages(req.user!.sub);
+    await audit(prisma, {
+      userId: req.user!.sub,
+      action: 'WA_BOOKING_MESSAGES_SETUP',
+      entity: 'whatsapp_template',
+      meta: { submitted: result.submitted, turnedOn: result.turnedOn, failed: result.failed.map((f) => f.name) },
+    });
+    res.json({ ok: true, ...result });
   }),
 );
 
@@ -143,6 +149,23 @@ async function approvedTemplate(id: string, params: string[]) {
 }
 
 const paramsSchema = z.array(z.string().trim().max(500)).max(20);
+
+const MONEY_KEYS = ['balance', 'due_date', 'invoice_no', 'amount'];
+const CLASS_KEYS = ['course', 'class_time', 'start_date', 'end_date', 'where'];
+/** Why a student's message can't be filled in (a placeholder with no value for them), or null. */
+function missingDetails(params: string[], values: Record<string, string>): string | null {
+  const keys = params.flatMap((p) => [...p.matchAll(/\{([a-z_]+)\}/g)].map((m) => m[1])).filter((k) => !values[k]?.trim());
+  if (!keys.length) return null;
+  if (keys.some((k) => MONEY_KEYS.includes(k))) return 'Nothing is due';
+  if (keys.some((k) => CLASS_KEYS.includes(k))) return 'No current class';
+  return `No value for {${keys[0]}}`;
+}
+/** A ready-made message that doesn't fit this student: "your class starts on…" after it has started. */
+function notApplicable(templateName: string, enrollment: { startDate: Date } | null): string | null {
+  if (templateName === 'class_starts_soon' && enrollment && toISODate(enrollment.startDate) < today()) return 'Already started';
+  return null;
+}
+const fillBody = (body: string | null, filled: string[]) => (body ? body.replace(/\{\{(\d+)\}\}/g, (_m, n: string) => filled[Number(n) - 1] ?? '') : null);
 
 // ───────────────────────── Consent ─────────────────────────
 
@@ -233,6 +256,8 @@ whatsappAdminRouter.post(
         params: paramsSchema,
         studentIds: z.array(z.string().uuid()).min(1, 'Choose at least one student').max(1000),
         scheduledAt: z.string().datetime({ offset: true }).optional(),
+        /** Sent from a class's student list: {course}, {class_time}, {balance}… come from that class. */
+        courseId: z.string().uuid().optional(),
       })
       .parse(req.body);
     const template = await approvedTemplate(input.templateId, input.params);
@@ -255,6 +280,7 @@ whatsappAdminRouter.post(
     });
     let queued = 0;
     let skipped = 0;
+    let incomplete = 0;
     for (const s of students) {
       // Students without opt-in are recorded as skipped and never contacted.
       if (env.WHATSAPP_REQUIRE_CONSENT && consents.get(s.mobile) !== 'OPTED_IN') {
@@ -275,7 +301,27 @@ whatsappAdminRouter.post(
         skipped++;
         continue;
       }
-      const { values } = await studentPlaceholderValues(s.id);
+      const { values, enrollment } = await studentPlaceholderValues(s.id, { courseId: input.courseId });
+      // e.g. a balance reminder to someone with nothing due: Meta would refuse the blank value anyway.
+      const missing = missingDetails(input.params, values) ?? notApplicable(template.name, enrollment);
+      if (missing) {
+        await prisma.messageLog.create({
+          data: {
+            dedupeKey: `campaign:${campaign.id}:${s.id}`,
+            event: 'CAMPAIGN',
+            studentId: s.id,
+            templateName: template.name,
+            templateId: template.id,
+            campaignId: campaign.id,
+            params: input.params,
+            status: 'MISSING_DETAILS',
+            error: `${missing}, so this message was not sent`,
+            triggeredBy: `MANUAL:${req.user!.sub}`,
+          },
+        });
+        incomplete++;
+        continue;
+      }
       const log = await enqueueMessage({
         dedupeKey: `campaign:${campaign.id}:${s.id}`,
         event: 'CAMPAIGN',
@@ -289,17 +335,17 @@ whatsappAdminRouter.post(
       });
       if (log) queued++;
     }
-    const updated = await prisma.messageCampaign.update({ where: { id: campaign.id }, data: { recipientCount: queued, skippedCount: skipped } });
+    const updated = await prisma.messageCampaign.update({ where: { id: campaign.id }, data: { recipientCount: queued, skippedCount: skipped + incomplete } });
     await audit(prisma, {
       userId: req.user!.sub,
       action: 'WA_CAMPAIGN_CREATED',
       entity: 'message_campaign',
       entityId: campaign.id,
-      meta: { template: template.name, queued, skipped, scheduledAt: when.toISOString() },
+      meta: { template: template.name, queued, skipped, incomplete, courseId: input.courseId, scheduledAt: when.toISOString() },
     });
     // "Send now": deliver right away instead of waiting for the next scheduled run.
     const delivery = when.getTime() <= Date.now() + 60_000 ? await deliverQueued(Math.min(queued, 100)) : null;
-    res.status(201).json({ ok: true, campaign: updated, queued, skipped, delivery });
+    res.status(201).json({ ok: true, campaign: updated, queued, skipped, incomplete, delivery });
   }),
 );
 
@@ -311,6 +357,73 @@ whatsappAdminRouter.post(
     await prisma.messageCampaign.update({ where: { id }, data: { status: 'CANCELLED' } });
     await audit(prisma, { userId: req.user!.sub, action: 'WA_CAMPAIGN_CANCELLED', entity: 'message_campaign', entityId: id, meta: { cancelled: count } });
     res.json({ ok: true, cancelled: count });
+  }),
+);
+
+// ───────────────────────── Reminders sent by hand (class list, student page) ─────────────────────────
+
+// The ready-made reminders come first; the order staff are most likely to want them.
+const REMINDER_ORDER = ['class_starts_soon', 'balance_due_soon', 'booking_confirmed', 'payment_thank_you'];
+
+// GET /api/whatsapp/reminders/options — approved messages, each with the values it is filled with
+// (from the ready-made set or the automatic rule that uses it; null = staff type them in).
+whatsappAdminRouter.get(
+  '/reminders/options',
+  asyncHandler(async (_req, res) => {
+    const [templates, rules] = await Promise.all([
+      prisma.whatsAppTemplate.findMany({ where: { status: 'APPROVED' }, orderBy: { name: 'asc' } }),
+      prisma.reminderRule.findMany({ select: { templateId: true, params: true }, orderBy: { createdAt: 'asc' } }),
+    ]);
+    const rank = (name: string) => (REMINDER_ORDER.includes(name) ? REMINDER_ORDER.indexOf(name) : REMINDER_ORDER.length);
+    const list = templates
+      .map((t) => {
+        const ready = BOOKING_MESSAGES.find((m) => m.name === t.name);
+        const fromRule = rules.find((r) => r.templateId === t.id)?.params as string[] | undefined;
+        const params =
+          ready && ready.rule.params.length === t.variableCount
+            ? ready.rule.params
+            : fromRule && fromRule.length === t.variableCount
+              ? fromRule
+              : t.variableCount === 0
+                ? []
+                : null;
+        return { id: t.id, name: t.name, label: ready?.label ?? t.name.replace(/_/g, ' '), bodyText: t.bodyText, variableCount: t.variableCount, params };
+      })
+      .sort((a, b) => rank(a.name) - rank(b.name) || a.label.localeCompare(b.label));
+    res.json({ ok: true, configured: isWhatsAppConfigured(), templates: list });
+  }),
+);
+
+// POST /api/whatsapp/reminders/preview { templateId, params, studentIds, courseId? } — exactly what
+// each student would get, and who it can't go to (no opt-in, or nothing to fill in).
+whatsappAdminRouter.post(
+  '/reminders/preview',
+  asyncHandler(async (req, res) => {
+    const input = z
+      .object({
+        templateId: z.string().uuid(),
+        params: paramsSchema,
+        studentIds: z.array(z.string().uuid()).min(1).max(300),
+        courseId: z.string().uuid().optional(),
+      })
+      .parse(req.body);
+    const template = await approvedTemplate(input.templateId, input.params);
+    const ids = [...new Set(input.studentIds)];
+    const students = await prisma.student.findMany({ where: { id: { in: ids } }, select: { id: true, fullName: true, mobile: true } });
+    const consents = await consentMap(students.map((s) => s.mobile));
+    const recipients = [];
+    for (const s of students.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id))) {
+      const { values, enrollment } = await studentPlaceholderValues(s.id, { courseId: input.courseId });
+      recipients.push({
+        studentId: s.id,
+        fullName: s.fullName,
+        mobile: s.mobile,
+        optedIn: !env.WHATSAPP_REQUIRE_CONSENT || consents.get(s.mobile) === 'OPTED_IN',
+        missing: missingDetails(input.params, values) ?? notApplicable(template.name, enrollment),
+        text: fillBody(template.bodyText, fillPlaceholders(input.params, values)),
+      });
+    }
+    res.json({ ok: true, configured: isWhatsAppConfigured(), recipients });
   }),
 );
 

@@ -13,6 +13,8 @@ const ORDER_STATUS: Record<string, { label: string; tone: Tone }> = {
   FAILED: { label: 'Failed', tone: 'red' },
   EXPIRED: { label: 'Abandoned', tone: 'slate' },
   NEEDS_REVIEW: { label: 'Needs review', tone: 'red' },
+  ON_HOLD: { label: 'Paid, waiting for your OK', tone: 'amber' },
+  REFUNDED: { label: 'Refunded', tone: 'slate' },
 };
 
 export default function OnlinePayments() {

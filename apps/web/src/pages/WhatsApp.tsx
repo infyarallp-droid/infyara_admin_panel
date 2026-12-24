@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { MESSAGE_PLACEHOLDERS, REMINDER_TRIGGERS } from '@moksha/shared';
+import { REMINDER_TRIGGERS } from '@moksha/shared';
 import { api, apiError } from '../lib/api';
 import { fmtDateTime } from '../lib/format';
 import { Badge, Button, Callout, Card, EmptyState, Field, Input, Loading, Modal, PageHeader, Pagination, Select, Tabs, Textarea, Toggle, useFeedback, type Tone } from '../components/ui';
+import { ParamsEditor } from '../components/whatsapp/ParamsEditor';
 
 type TabKey = 'overview' | 'send' | 'rules' | 'templates' | 'consent' | 'history';
 
@@ -27,6 +28,7 @@ const MSG_STATUS: Record<string, { label: string; tone: Tone }> = {
   FAILED: { label: 'Failed', tone: 'red' },
   NO_CONSENT: { label: 'No opt-in', tone: 'amber' },
   NOT_CONFIGURED: { label: 'WhatsApp not set up', tone: 'amber' },
+  MISSING_DETAILS: { label: 'Missing details', tone: 'amber' },
   INVALID_RECIPIENT: { label: 'Invalid number', tone: 'red' },
   CANCELLED: { label: 'Cancelled', tone: 'slate' },
 };
@@ -74,73 +76,118 @@ function Overview({ status, loading, go }: { status: any; loading: boolean; go: 
     { done: status.counts.optedIn > 0, text: 'Students have opted in', hint: 'Opt-ins tab, or at website sign-up' },
   ];
   return (
-    <div className="grid gap-4 lg:grid-cols-[1.2fr_1fr]">
-      <Card>
-        <h2 className="mb-3 font-semibold">Setup checklist</h2>
-        <ul className="space-y-3">
-          {steps.map((st) => (
-            <li key={st.text} className="flex gap-3">
-              <span className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full text-xs text-white ${st.done ? 'bg-green-600' : 'bg-slate-300'}`}>{st.done ? '✓' : ''}</span>
-              <span>
-                <span className="block text-sm text-slate-800">{st.text}</span>
-                <span className="block break-all text-xs text-slate-400">{st.hint}</span>
-              </span>
-            </li>
+    <div className="space-y-4">
+      <div className="grid gap-4 lg:grid-cols-[1.2fr_1fr]">
+        <Card>
+          <h2 className="mb-3 font-semibold">Setup checklist</h2>
+          <ul className="space-y-3">
+            {steps.map((st) => (
+              <li key={st.text} className="flex gap-3">
+                <span className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full text-xs text-white ${st.done ? 'bg-green-600' : 'bg-slate-300'}`}>{st.done ? '✓' : ''}</span>
+                <span>
+                  <span className="block text-sm text-slate-800">{st.text}</span>
+                  <span className="block break-all text-xs text-slate-400">{st.hint}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </Card>
+        <div className="grid grid-cols-2 gap-3">
+          {[
+            ['Opted-in numbers', status.counts.optedIn, 'consent'],
+            ['Approved templates', status.counts.approvedTemplates, 'templates'],
+            ['Scheduled / queued', status.counts.queued, 'history'],
+            ['Failed (7 days)', status.counts.failedLast7Days, 'history'],
+          ].map(([label, value, tab]) => (
+            <button key={label as string} onClick={() => go(tab as TabKey)} className="rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-sm hover:border-brand">
+              <div className="text-2xl font-bold">{value as number}</div>
+              <div className="text-xs text-slate-500">{label as string}</div>
+            </button>
           ))}
-        </ul>
-      </Card>
-      <div className="grid grid-cols-2 gap-3">
-        {[
-          ['Opted-in numbers', status.counts.optedIn, 'consent'],
-          ['Approved templates', status.counts.approvedTemplates, 'templates'],
-          ['Scheduled / queued', status.counts.queued, 'history'],
-          ['Failed (7 days)', status.counts.failedLast7Days, 'history'],
-        ].map(([label, value, tab]) => (
-          <button key={label as string} onClick={() => go(tab as TabKey)} className="rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-sm hover:border-brand">
-            <div className="text-2xl font-bold">{value as number}</div>
-            <div className="text-xs text-slate-500">{label as string}</div>
-          </button>
-        ))}
-        <div className="col-span-2">
-          <Callout tone="blue">
-            Every message goes only to numbers with a recorded opt-in. Students can opt out by replying <strong>STOP</strong> or from their website account.
-          </Callout>
+          <div className="col-span-2">
+            <Callout tone="blue">
+              Every message goes only to numbers with a recorded opt-in. Students can opt out by replying <strong>STOP</strong> or from their website account.
+            </Callout>
+          </div>
         </div>
       </div>
+      <BookingMessages />
     </div>
+  );
+}
+
+const BOOKING_STATE: Record<string, { label: string; tone: Tone }> = {
+  NOT_CREATED: { label: 'Not created yet', tone: 'slate' },
+  WAITING_FOR_META: { label: 'Waiting for Meta to approve', tone: 'amber' },
+  REJECTED: { label: 'Rejected by Meta', tone: 'red' },
+  NEEDS_CHANGES: { label: 'Template in Meta differs — check Templates', tone: 'red' },
+  OFF: { label: 'Approved · switched off', tone: 'slate' },
+  ON: { label: 'On', tone: 'green' },
+};
+
+/** The ready-made booking messages: one button creates them in Meta and switches them on once approved. */
+function BookingMessages() {
+  const qc = useQueryClient();
+  const { toast } = useFeedback();
+  const { data, isLoading } = useQuery({ queryKey: ['wa-booking-messages'], queryFn: async () => (await api.get('/api/whatsapp/booking-messages')).data });
+  const setup = useMutation({
+    mutationFn: async () => (await api.post('/api/whatsapp/booking-messages/setup')).data,
+    onSuccess: (r) => {
+      for (const key of ['wa-booking-messages', 'wa-templates', 'wa-rules', 'wa-status']) qc.invalidateQueries({ queryKey: [key] });
+      const parts = [
+        r.submitted.length && `${r.submitted.length} sent to Meta for approval (usually minutes, up to a day)`,
+        r.turnedOn.length && `${r.turnedOn.length} switched on`,
+        r.failed.length && `${r.failed.length} could not be created: ${r.failed.map((f: any) => f.error).join('; ')}`,
+      ].filter(Boolean);
+      toast(parts.length ? parts.join(' · ') : 'Everything is already set up', r.failed.length ? 'error' : undefined);
+    },
+    onError: async (e) => toast(await apiError(e), 'error'),
+  });
+  if (isLoading || !data) return <Loading />;
+  const messages: any[] = data.messages;
+  const allOn = messages.every((m) => m.state === 'ON');
+  const waiting = messages.some((m) => m.state === 'WAITING_FOR_META');
+  return (
+    <Card>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="max-w-2xl">
+          <h2 className="font-semibold">Booking messages</h2>
+          <p className="mt-1 text-sm text-slate-500">
+            Ready-made WhatsApp messages for students who tick &quot;WhatsApp&quot; when they book: the confirmation with class time and where to go, a reminder the day before the first class, a
+            payment thank-you, and a reminder before a balance is due. One click creates them in Meta; press it again once Meta has approved them to switch them on.
+          </p>
+        </div>
+        {!allOn && (
+          <Button onClick={() => setup.mutate()} disabled={setup.isPending || !data.metaConfigured}>
+            {setup.isPending ? 'Working…' : waiting ? 'Check approval and switch on' : 'Set up booking messages'}
+          </Button>
+        )}
+      </div>
+      {!data.metaConfigured && (
+        <div className="mt-3">
+          <Callout tone="amber">Connect WhatsApp first (setup checklist above, and docs/SETUP_WHATSAPP.md). The button works once the credentials are on the server.</Callout>
+        </div>
+      )}
+      <ul className="mt-4 divide-y divide-slate-100">
+        {messages.map((m) => (
+          <li key={m.name} className="grid gap-2 py-3 md:grid-cols-[1fr_1.4fr]">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-mono text-xs text-slate-500">{m.name}</span>
+                <Badge tone={BOOKING_STATE[m.state]?.tone}>{BOOKING_STATE[m.state]?.label ?? m.state}</Badge>
+              </div>
+              <p className="mt-1 text-sm text-slate-700">{m.purpose}</p>
+            </div>
+            <div className="whitespace-pre-wrap rounded-xl bg-[#e7f6e7] px-4 py-3 text-sm text-slate-800">{m.body}</div>
+          </li>
+        ))}
+      </ul>
+    </Card>
   );
 }
 
 function useTemplates() {
   return useQuery({ queryKey: ['wa-templates'], queryFn: async () => (await api.get('/api/whatsapp/templates')).data.templates as Template[] });
-}
-
-/** Inputs for each {{n}} variable of a template, with placeholder chips. */
-function ParamsEditor({ template, params, onChange }: { template: Template | undefined; params: string[]; onChange: (p: string[]) => void }) {
-  if (!template) return null;
-  if (!template.variableCount) return <p className="text-sm text-slate-500">This template has no variables.</p>;
-  return (
-    <div className="space-y-3">
-      {template.bodyText && (
-        <div className="whitespace-pre-wrap rounded-xl bg-[#e7f6e7] px-4 py-3 text-sm text-slate-800">
-          {template.bodyText.replace(/\{\{(\d+)\}\}/g, (_m, n) => (params[Number(n) - 1] ? `[${params[Number(n) - 1]}]` : `{{${n}}}`))}
-        </div>
-      )}
-      {Array.from({ length: template.variableCount }, (_, i) => (
-        <Field key={i} label={`Value for {{${i + 1}}}`}>
-          <Input value={params[i] ?? ''} onChange={(e) => onChange(Object.assign([...params], { [i]: e.target.value }))} placeholder="Text, or a placeholder such as {name}" />
-        </Field>
-      ))}
-      <div className="flex flex-wrap gap-1.5">
-        {MESSAGE_PLACEHOLDERS.map((p) => (
-          <span key={p.token} title={p.label} className="rounded-full bg-slate-100 px-2 py-0.5 font-mono text-xs text-slate-600">
-            {p.token}
-          </span>
-        ))}
-      </div>
-      <p className="text-xs text-slate-400">Placeholders are replaced for each student, e.g. {'{name}'} → their name, {'{end_date}'} → their enrolment end date.</p>
-    </div>
-  );
 }
 
 function Send({ go }: { go: (t: TabKey) => void }) {
@@ -179,7 +226,7 @@ function Send({ go }: { go: (t: TabKey) => void }) {
       toast(
         when === 'later'
           ? `Scheduled for ${r.queued} student(s)${r.skipped ? ` · ${r.skipped} skipped (no opt-in)` : ''}`
-          : `${r.delivery?.sent ?? 0} sent${r.queued - (r.delivery?.sent ?? 0) > 0 ? `, ${r.queued - (r.delivery?.sent ?? 0)} queued` : ''}${r.skipped ? ` · ${r.skipped} skipped (no opt-in)` : ''}`,
+          : `${r.delivery?.sent ?? 0} sent${r.queued - (r.delivery?.sent ?? 0) > 0 ? `, ${r.queued - (r.delivery?.sent ?? 0)} queued` : ''}${r.skipped ? ` · ${r.skipped} skipped (no opt-in)` : ''}${r.incomplete ? ` · ${r.incomplete} skipped (missing details)` : ''}`,
       );
       setSelected(new Map());
       go('history');
@@ -493,7 +540,8 @@ function Templates({ syncConfigured }: { syncConfigured: boolean }) {
                 </div>
                 {t.bodyText && <p className="mt-1 line-clamp-2 text-sm text-slate-500">{t.bodyText}</p>}
                 <p className="text-xs text-slate-400">
-                  {t.variableCount} variable(s){t.lastSyncedAt ? ` · synced ${fmtDateTime(t.lastSyncedAt)}` : ' · added manually'}
+                  {t.variableCount} variable(s)
+                  {t.lastSyncedAt ? ` · synced ${fmtDateTime(t.lastSyncedAt)}` : ' · added manually'}
                 </p>
               </div>
               <Button

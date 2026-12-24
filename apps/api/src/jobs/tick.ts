@@ -4,6 +4,7 @@ import { today } from '../lib/dates.js';
 import { isRazorpayConfigured } from '../lib/razorpay.js';
 import { deliverQueued, evaluateTimeRules } from '../modules/messaging/rules.service.js';
 import { reconcileOpenOrders } from '../modules/payments/payments.service.js';
+import { runBookingJobs } from '../modules/bookings/bookings.service.js';
 import { runReminders } from './reminders.js';
 
 // The job runner. Safe to run as often as you like and from several places at
@@ -38,6 +39,7 @@ export async function runTick() {
   await step('rules', evaluateTimeRules);
   await step('delivery', () => deliverQueued(60));
   if (isRazorpayConfigured()) await step('payments', () => reconcileOpenOrders(20));
+  await step('bookings', runBookingJobs);
   await prisma.jobMarker.upsert({
     where: { key: 'last-tick' },
     create: { key: 'last-tick', value: new Date().toISOString() },

@@ -303,7 +303,7 @@ export const passwordSchema = z
 
 /** Wording shown next to the WhatsApp opt-in checkbox; stored with every consent record. */
 export const WHATSAPP_CONSENT_TEXT =
-  'I agree to receive class reminders, payment updates and studio announcements from Moksha Wellness on WhatsApp. I can opt out at any time by replying STOP or from my account settings.';
+  'I agree to receive my booking confirmation, class reminders, payment updates and studio announcements from Moksha Wellness on WhatsApp. I can opt out at any time by replying STOP or from my account settings.';
 
 /** Emails are compared and stored lower-case. */
 const emailField = z
@@ -364,6 +364,114 @@ export const accountProfileSchema = z.object({
   fullName: z.string().trim().min(2, 'Please enter your full name').max(80),
   email: emailField.optional().or(z.literal('').transform(() => undefined)),
 });
+
+// ───────────────────────── Online booking (website) ─────────────────────────
+
+/**
+ * Health answers after which the website also asks (optionally) whether a doctor has cleared the
+ * student to exercise. The answer is only information for the trainer: no health answer ever stops
+ * or holds a booking. A consent template may set its own list (sections.highRiskKeys).
+ */
+export const DEFAULT_HIGH_RISK_HEALTH_KEYS = ['heart', 'epilepsy', 'recent_surgery', 'pregnancy_postpartum', 'dizziness'];
+
+/** Extra clauses for online (live video) classes, unless the template defines clauses.online. */
+export const DEFAULT_ONLINE_CLAUSES = [
+  'I will practise in a clear, safe space with room to move, on a non-slip surface, away from furniture and other hazards.',
+  'I understand that in an online class the trainer cannot physically correct or support me, and I will work within my own limits.',
+  'I am responsible for my device, internet connection and surroundings during online classes.',
+];
+
+/** Separate, specific consent to keep the health answers (India's DPDP Act). Stored with every online form. */
+export const DATA_PROCESSING_CONSENT_TEXT =
+  'I agree that Moksha Wellness may keep the health information in this form and share it with my trainers, only to keep me safe in class. I can ask the studio to correct or delete it at any time.';
+
+export const REFUND_POLICY_ACK_TEXT = "I have read and accept the studio's refund and cancellation policy.";
+
+const isoDateField = z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use the format YYYY-MM-DD');
+
+/** Step 3: about the student (filled in from the studio record when there is one). */
+export const bookingDetailsSchema = z.object({
+  dob: isoDateField,
+  gender: z.string().trim().max(30).optional(),
+  address: z.string().trim().min(5, 'Please enter your address').max(300),
+  emergencyContact: z.object({
+    name: z.string().trim().min(2, "Enter your emergency contact's name").max(80),
+    relation: z.string().trim().min(2, 'How are they related to you?').max(40),
+    phone: mobileField,
+  }),
+});
+export type BookingDetails = z.infer<typeof bookingDetailsSchema>;
+
+/** Step 4: the health checklist (keys from the consent template) and follow-up answers. */
+export const bookingHealthSchema = z.object({
+  flags: z.record(z.boolean()),
+  other: z.string().trim().max(1000).optional(),
+  /** Follow-up detail per condition, e.g. { pregnancy_postpartum: "24 weeks" }. */
+  notes: z.record(z.string().trim().max(300)).optional(),
+  /** "Has your doctor cleared you to exercise?" — optional, offered when a high-risk box is ticked. */
+  doctorClearance: z.boolean().optional(),
+});
+export type BookingHealth = z.infer<typeof bookingHealthSchema>;
+
+/**
+ * Step 5: each must be true before signing. The website asks for them with one "I agree to all of
+ * the above" tick and records every section as agreed; the signed form keeps the exact wording.
+ */
+export const bookingAgreementsSchema = z.object({
+  safety: z.boolean(),
+  policies: z.boolean(),
+  conduct: z.boolean(),
+  final: z.boolean(),
+  /** Only for online classes. */
+  online: z.boolean().optional(),
+  dataProcessing: z.boolean(),
+  refundPolicy: z.boolean(),
+  whatsappOptIn: z.boolean().optional(),
+});
+export type BookingAgreements = z.infer<typeof bookingAgreementsSchema>;
+
+/** Teacher training only: information for the teachers. None of it is a rule or stops a booking. */
+export const bookingTrainingSchema = z.object({
+  practiceMonths: z.number().int().min(0).max(600),
+  styles: z.string().trim().max(200).optional(),
+  /** No longer asked; kept so bookings saved before the change still read. */
+  attendAll: z.boolean().optional(),
+  goals: z.string().trim().max(1000).optional(),
+});
+export type BookingTraining = z.infer<typeof bookingTrainingSchema>;
+
+/** A signature-pad image: PNG/JPEG data URL, capped so the row stays small. */
+export const signatureImageSchema = z
+  .string()
+  .max(700_000, 'Signature image is too large')
+  .regex(/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/, 'Signature must be a PNG or JPEG image');
+
+/** Drawn on the pad, or the full name typed (accessible alternative). */
+export const bookingSignatureSchema = z.discriminatedUnion('method', [
+  z.object({ method: z.literal('DRAWN'), name: z.string().trim().min(2, 'Enter the full name').max(80), image: signatureImageSchema }),
+  z.object({ method: z.literal('TYPED'), name: z.string().trim().min(2, 'Type the full name').max(80) }),
+]);
+export type BookingSignature = z.infer<typeof bookingSignatureSchema>;
+
+/** Step 6. A guardian co-signs when the student is under 18. */
+export const bookingSignSchema = z.object({
+  signature: bookingSignatureSchema,
+  guardian: z
+    .object({
+      relation: z.string().trim().min(2, 'How is the guardian related to the student?').max(40),
+      phone: mobileField,
+      signature: bookingSignatureSchema,
+    })
+    .optional(),
+});
+export type BookingSignInput = z.infer<typeof bookingSignSchema>;
+
+/** Full years between a date of birth and a day (both YYYY-MM-DD). */
+export function ageOn(dobISO: string, onISO: string): number {
+  const [by, bm, bd] = dobISO.split('-').map(Number);
+  const [y, m, d] = onISO.split('-').map(Number);
+  return y - by - (m < bm || (m === bm && d < bd) ? 1 : 0);
+}
 
 // ───────────────────────── Website content (CMS) ─────────────────────────
 
@@ -703,7 +811,9 @@ export const MESSAGE_PLACEHOLDERS = [
   { token: '{name}', label: 'Student name' },
   { token: '{first_name}', label: 'First name' },
   { token: '{course}', label: 'Course and plan' },
-  { token: '{start_date}', label: 'Enrolment start date' },
+  { token: '{class_time}', label: 'Class days and time, e.g. "Mon, Wed, Fri · 7–8 am"' },
+  { token: '{where}', label: 'Where: the studio address, or "Online — the Zoom link is in your account"' },
+  { token: '{start_date}', label: 'Enrolment start date, e.g. "Mon, 5 Jan 2027"' },
   { token: '{end_date}', label: 'Enrolment end date' },
   { token: '{invoice_no}', label: 'Invoice number' },
   { token: '{amount}', label: 'Amount (payment or invoice total)' },
