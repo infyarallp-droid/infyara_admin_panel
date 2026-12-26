@@ -179,7 +179,7 @@ export const CONTENT_DEFAULTS: Record<string, Record<string, unknown>> = {
     title: 'Privacy policy',
     updated: '',
     intro:
-      'This policy explains what personal information Moksha Wellness collects, why we collect it, and how we look after it. It applies to our website, our studio and our online classes.',
+      'This policy explains what personal information Moksha Wellness ("we") collects, why we collect it, how we look after it, and the choices you have. It applies to our website, our studio and our online classes. We handle your information in line with Indian law, including the Information Technology Act, 2000 and the Digital Personal Data Protection Act, 2023.',
     sections: [
       {
         title: 'What we collect',
@@ -187,23 +187,55 @@ export const CONTENT_DEFAULTS: Record<string, Record<string, unknown>> = {
       },
       {
         title: 'How we use it',
-        text: 'To reply to your enquiries, manage your enrolment, timings, renewals and invoices, issue receipts, keep you safe in class, and meet our legal and accounting obligations.',
+        text: 'To reply to your enquiries, manage your enrolment, timings, renewals and invoices, issue receipts, keep you safe in class, and meet our legal and accounting obligations. We use your information only for these purposes.',
+      },
+      {
+        title: 'Your consent, and how to withdraw it',
+        text: 'We ask for your consent when you send an enquiry, create an account, fill in your admission and consent form, or agree to receive WhatsApp messages. Your health information is used only to keep you safe in class.\n\nYou can withdraw your consent at any time, as easily as you gave it, by contacting us (see "Questions and complaints" below). For WhatsApp messages you can also reply STOP or change your account settings on our website. Once you withdraw, we stop using your information for that purpose and delete it, unless the law requires us to keep it. Withdrawing does not affect anything done before. If you withdraw consent for your health information, we may not be able to continue your classes, because your teacher needs it to guide you safely.',
       },
       {
         title: 'WhatsApp messages',
         text: 'We send WhatsApp messages (class reminders, payment updates and studio announcements) only if you have agreed to receive them. You can stop them at any time by replying STOP, or from your account settings on our website.',
       },
       {
+        title: 'Chat assistant on our website',
+        text: 'Our website may offer a chat assistant to answer your questions. What you type in the chat is sent to Anthropic, the company whose AI (Claude) writes the replies. We do not keep the conversation. If you ask the assistant to pass on an enquiry, we save your name, mobile number and your last few messages so that our team can call you back.\n\nPlease do not share health or payment details in the chat.',
+      },
+      {
+        title: 'Online classes on Zoom',
+        text: 'Our online classes take place on Zoom. Your class link is shown in your account on our website; we do not send your details to Zoom. When you join a class, Zoom handles the name you join with and your audio and video under its own privacy policy. Others in the class can see your name, and your video when your camera is on.',
+      },
+      {
         title: 'Who we share it with',
-        text: 'We do not sell your information. We share it only with service providers who help us run the studio — such as our payment gateway (Razorpay), WhatsApp (Meta), and our secure hosting and database providers — and only as needed for them to provide their service, or when the law requires it.',
+        text: 'We do not sell your information. We share it only with service providers who help us run the studio — such as our payment gateway (Razorpay), WhatsApp (Meta), the AI service behind our website chat (Anthropic), and our secure hosting and database providers — and only as needed for them to provide their service, or when the law requires it.\n\nSome of these providers store or process information outside India. We use them only as Indian law allows.',
+      },
+      {
+        title: 'How we keep it safe',
+        text: 'Our website uses encrypted (HTTPS) connections. Your records are kept in password-protected systems, and only studio staff who need them can see them. The health information you declare is seen only by the studio team and the teachers who teach you.\n\nIf a data breach affects your information, we will tell you and the Data Protection Board of India as the law requires.',
       },
       {
         title: 'How long we keep it',
         text: 'We keep your records for as long as you are a student and afterwards for as long as needed for accounting, tax and legal purposes. Enquiries that do not lead to enrolment are deleted when they are no longer needed.',
       },
       {
-        title: 'Your choices',
-        text: 'You can ask us for a copy of your information, ask us to correct it, or ask us to delete it where we are not required to keep it. Contact us using the details on our Contact page.',
+        title: 'Cookies',
+        text: 'Our website uses only the cookies it needs to work, such as keeping you signed in. We do not use advertising or tracking cookies.',
+      },
+      {
+        title: 'Students under 18',
+        text: 'Our accounts and classes are meant for adults. A student under 18 can join only with the consent of a parent or guardian, who fills in the admission and consent form for them and can use the rights below on their behalf.',
+      },
+      {
+        title: 'Your rights',
+        text: 'You can ask us for a summary of the personal information we hold about you and who we have shared it with. You can ask us to correct, complete or update it, or to delete it where the law does not require us to keep it. You can also name another person to use these rights on your behalf if you die or become unable to.\n\nTo make a request, contact us using the details below. We may ask you to confirm who you are before we act on it.',
+      },
+      {
+        title: 'Questions and complaints',
+        text: 'If you have a question or a complaint about how we handle your information, contact our Grievance Officer at Moksha Wellness by email at themokshawellness@gmail.com or by phone on +91 78935 85558.\n\nWe will reply as soon as we can, and within 30 days at the latest. If you are not satisfied with our reply, you can complain to the Data Protection Board of India.',
+      },
+      {
+        title: 'Changes to this policy',
+        text: 'We may update this policy from time to time. The date at the top of this page shows when it last changed. If we make an important change, we will let you know, for example by WhatsApp or email.',
       },
     ],
   },
@@ -229,8 +261,20 @@ export const CONTENT_DEFAULTS: Record<string, Record<string, unknown>> = {
         text: 'Fees are shown in Indian Rupees. Online payments are processed securely by Razorpay. Your enrolment is confirmed once the payment is successful, and a receipt is available in your account.',
       },
       {
+        title: 'How classes are delivered',
+        text: 'We do not sell or ship physical goods. Classes and training programmes are delivered in person at our studio or live online on Zoom. Your access starts on the start date of your plan, and the link for online classes is shown in your account on our website.',
+      },
+      {
         title: 'Studio conduct',
         text: 'Arrive on time, keep phones silent, and treat teachers and fellow students with respect. We may refuse or end a booking where conduct puts others at risk.',
+      },
+      {
+        title: 'Your privacy',
+        text: 'How we collect, use and protect your personal information is explained in our Privacy policy.',
+      },
+      {
+        title: 'Governing law',
+        text: 'These terms are governed by the laws of India.',
       },
       {
         title: 'Changes to these terms',
